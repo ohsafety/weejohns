@@ -1518,7 +1518,7 @@ func _build_info_tab() -> void:
 	# Links
 	var lc := _card("LINKS")
 	var links := Label.new()
-	links.text = "Mod: nexusmods.com/standardprocedures/mods/117 (Wee John's Procedures Pack).  Discord: ask an admin for the invite."
+	links.text = "Mod: github.com/ohsafety/weejohns (Wee John's Procedures Pack).  Discord: ask an admin for the invite."
 	links.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	links.custom_minimum_size = Vector2(520, 0)
 	links.add_theme_color_override("font_color", Color(XP_TEXT))
