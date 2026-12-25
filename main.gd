@@ -3438,6 +3438,100 @@ func _on_node_added(n: Node) -> void:
 		badges.append(n)
 	elif n is MainMenu:
 		_inject_join_button.call_deferred(n)
+	elif "target_human" in n and "all_securtiy_camera_badges" in n:
+		_wj_wrap_spectator_row.call_deferred(n)
+
+
+# --- Big-lobby spectator row (ported from UHM / MorePlayers) -------------------
+# The spectator "pick a player" badge row is a bare HBox that runs off-screen in
+# big lobbies. Wrap it in a full-width horizontal ScrollContainer (wheel scrolls
+# it) with edge arrows when there are badges off-screen.
+func _wj_wrap_spectator_row(nav) -> void:
+	if not is_instance_valid(nav) or not ("human_selection_hbox" in nav):
+		return
+	var hbox: Control = nav.human_selection_hbox
+	if not is_instance_valid(hbox) or not hbox.is_inside_tree() or hbox.get_parent() is MarginContainer:
+		return
+	var parent := hbox.get_parent()
+	var top_pad := 48.0
+	var side_margin := 48.0
+
+	var scroll := ScrollContainer.new()
+	scroll.name = "wj_spectator_scroll"
+	scroll.z_index = hbox.z_index
+	scroll.theme = hbox.theme
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.mouse_filter = Control.MOUSE_FILTER_PASS
+	scroll.anchor_left = 0.0
+	scroll.anchor_right = 1.0
+	scroll.anchor_top = hbox.anchor_top
+	scroll.anchor_bottom = hbox.anchor_bottom
+	scroll.offset_left = side_margin
+	scroll.offset_right = -side_margin
+	scroll.offset_top = hbox.offset_top - top_pad
+	scroll.offset_bottom = hbox.offset_bottom
+	scroll.grow_vertical = hbox.grow_vertical
+
+	var margin := MarginContainer.new()
+	margin.name = "wj_spectator_margin"
+	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	margin.mouse_filter = Control.MOUSE_FILTER_PASS
+	margin.add_theme_constant_override("margin_top", int(top_pad))
+
+	var index := hbox.get_index()
+	parent.remove_child(hbox)
+	parent.add_child(scroll)
+	parent.move_child(scroll, index)
+	scroll.add_child(margin)
+	margin.add_child(hbox)
+	hbox.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	hbox.size_flags_vertical = Control.SIZE_SHRINK_END
+
+	var step := 120.0
+	scroll.gui_input.connect(func(event: InputEvent) -> void:
+		var mb := event as InputEventMouseButton
+		if mb and mb.pressed:
+			var d := 0.0
+			if mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_LEFT]:
+				d = -step
+			elif mb.button_index in [MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_RIGHT]:
+				d = step
+			if d != 0.0:
+				scroll.scroll_horizontal += int(d)
+				scroll.accept_event()
+	)
+
+	var arrows: Array = []
+	for side in [-1, 1]:
+		var arrow := Label.new()
+		arrow.text = "\u25C0" if side < 0 else "\u25B6"
+		arrow.theme = hbox.theme
+		arrow.add_theme_font_size_override("font_size", 28)
+		arrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		arrow.z_index = hbox.z_index + 1
+		arrow.anchor_left = 0.0 if side < 0 else 1.0
+		arrow.anchor_right = arrow.anchor_left
+		arrow.anchor_top = scroll.anchor_top
+		arrow.anchor_bottom = scroll.anchor_bottom
+		arrow.offset_left = 8.0 if side < 0 else -side_margin + 8.0
+		arrow.offset_right = arrow.offset_left + side_margin - 16.0
+		arrow.offset_top = hbox.offset_top
+		arrow.offset_bottom = hbox.offset_bottom
+		arrow.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		arrow.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		arrow.visible = false
+		parent.add_child(arrow)
+		arrows.append(arrow)
+
+	var update_arrows := func() -> void:
+		var bar := scroll.get_h_scroll_bar()
+		var overflow: bool = bar.max_value - bar.page > 1.0
+		arrows[0].visible = overflow and scroll.scroll_horizontal > 0
+		arrows[1].visible = overflow and scroll.scroll_horizontal < int(bar.max_value - bar.page) - 1
+	scroll.get_h_scroll_bar().changed.connect(update_arrows)
+	scroll.get_h_scroll_bar().value_changed.connect(func(_v: float) -> void: update_arrows.call())
 
 
 # --- Easy-join menu button ----------------------------------------------------
