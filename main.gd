@@ -296,7 +296,7 @@ func _ready() -> void:
 	_rx_slots.compile("\\[ (\\S+) \\| (\\S+) \\| (\\S+) \\]")
 	get_tree().node_added.connect(_on_node_added)
 	_load_prefs()
-	print("[WeeJohnsServerPack] v1.25.0 Ready")
+	print("[WeeJohnsServerPack] v1.26.0 Ready")
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -2608,7 +2608,7 @@ func _render_stats(d: Dictionary) -> void:
 	grid.add_theme_constant_override("h_separation", 6)
 	grid.add_theme_constant_override("v_separation", 6)
 	for pair in [["Kills", "kills"], ["Deaths", "deaths"], ["Assists", "assists"], ["Arrests", "arrests"],
-			["Score", "score"], ["Playtime", "time"], ["Dmg dealt", "dealt"], ["Dmg taken", "taken"],
+			["Score", "score"], ["Playtime", "time"], ["Fatal Damage", "fatal"],
 			["Coins", "coins"], ["Rounds", "rounds"], ["Wins", "wins"], ["MVPs", "mvps"]]:
 		grid.add_child(_stat_tile(pair[0], str(d.get(pair[1], "0"))))
 	stats_view.add_child(grid)
