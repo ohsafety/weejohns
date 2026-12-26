@@ -296,7 +296,7 @@ func _ready() -> void:
 	_rx_slots.compile("\\[ (\\S+) \\| (\\S+) \\| (\\S+) \\]")
 	get_tree().node_added.connect(_on_node_added)
 	_load_prefs()
-	print("[WeeJohnsServerPack] v1.24.0 Ready")
+	print("[WeeJohnsServerPack] v1.25.0 Ready")
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -3807,14 +3807,13 @@ func _on_chat_line(node: Node) -> void:
 		node.visible = false
 		return
 
-	# Hide "!" commands from chat. They're broadcast peer-to-peer (so the sender
-	# and everyone else would otherwise see them), processed by the host, and the
-	# reply is whispered back. This covers silent auto-commands like !wjdata.
-	var cbody := raw
+	# Hide other players' typed "!" commands, which broadcast as "Name : !cmd".
+	# Only player chat lines (those with the " : " name separator) are hidden -
+	# host replies and help are system messages with no separator, so lines like
+	# "!color <name> ..." in the help stay visible. Our own auto-commands no
+	# longer broadcast at all (v1.24.0 sends them to the host only).
 	var csep := raw.find(" : ")
-	if csep != -1:
-		cbody = raw.substr(csep + 3)
-	if cbody.strip_edges().begins_with("!"):
+	if csep != -1 and raw.substr(csep + 3).strip_edges().begins_with("!"):
 		node.visible = false
 		return
 
