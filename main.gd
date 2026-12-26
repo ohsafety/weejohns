@@ -144,6 +144,7 @@ var report_player_row = null  # Report tab: player row (hidden for bug reports)
 var report_reason = null      # Report tab: details field
 var report_status: Label = null
 var my_stats := {}            # latest parsed WJD stats, for the Level tab
+var my_is_admin := false      # set from the direct stats whisper (reliable F7 gate)
 var level_view = null         # Level (battlepass) tab container
 var level_track_scroll: ScrollContainer = null   # horizontal reward strip
 var _level_scroll_to := 0.0   # where to auto-scroll the strip (current tier)
@@ -295,7 +296,7 @@ func _ready() -> void:
 	_rx_slots.compile("\\[ (\\S+) \\| (\\S+) \\| (\\S+) \\]")
 	get_tree().node_added.connect(_on_node_added)
 	_load_prefs()
-	print("[WeeJohnsServerPack] Ready")
+	print("[WeeJohnsServerPack] v1.23.0 Ready")
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -2256,6 +2257,7 @@ func _handle_wjd(raw: String) -> void:
 	match str(parts[1]):
 		"stats":
 			my_stats = d
+			my_is_admin = (str(d.get("role", "")) == "admin")
 			if current_tab == "Level":
 				_render_level(d)
 			if d.has("coins") and str(d["coins"]).is_valid_int():
@@ -3423,7 +3425,9 @@ func _vip_for(id: int) -> bool:
 
 
 func _am_admin() -> bool:
-	return _role_for(Network.steam_id) == "Admin"
+	# Trust the direct stats whisper first (reliable), fall back to the cosmetics
+	# blob. Either being true means the host has confirmed us as an admin.
+	return my_is_admin or _role_for(Network.steam_id) == "Admin"
 
 
 func _update_admin_tab() -> void:
