@@ -296,7 +296,7 @@ func _ready() -> void:
 	_rx_slots.compile("\\[ (\\S+) \\| (\\S+) \\| (\\S+) \\]")
 	get_tree().node_added.connect(_on_node_added)
 	_load_prefs()
-	print("[WeeJohnsServerPack] v1.23.0 Ready")
+	print("[WeeJohnsServerPack] v1.24.0 Ready")
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -1697,7 +1697,7 @@ func _acmd(command: String) -> void:
 	capture_until = Time.get_ticks_msec() / 1000.0 + 2.5
 	if is_instance_valid(admin_out):
 		admin_out.text = ""
-	me.comms_center.send_text_data(command)
+	Network.send(1, me.comms_center.current_comms_device, "RPC_parse_text", [command], Network.CHANNEL.COMMUNICATION)
 
 
 func _admin_msg(bb: String) -> void:
@@ -2212,7 +2212,7 @@ func _set_from_opt(prefix: String, getter: Callable) -> void:
 func _cmd_silent(command: String) -> void:
 	var me = Globals.get_player_by_id(Network.steam_id)
 	if me != null and me.comms_center != null and me.comms_center.current_comms_device != null:
-		me.comms_center.send_text_data(command)
+		Network.send(1, me.comms_center.current_comms_device, "RPC_parse_text", [command], Network.CHANNEL.COMMUNICATION)
 
 
 func _on_setting_bool(pressed: bool, sec: String, key: String) -> void:
@@ -3258,7 +3258,7 @@ func _cmd(command: String) -> void:
 		output.text = ""
 	capturing = true
 	capture_until = Time.get_ticks_msec() / 1000.0 + 2.5
-	me.comms_center.send_text_data(command)
+	Network.send(1, me.comms_center.current_comms_device, "RPC_parse_text", [command], Network.CHANNEL.COMMUNICATION)
 
 
 func _cmd_bet(command: String, suffix: String) -> void:
