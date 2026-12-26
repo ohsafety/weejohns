@@ -314,6 +314,10 @@ func _process(delta: float) -> void:
 		return
 	_ensure_ui()
 	_apply_visibility()
+	# Dormant on anything that isn't a Wee Johns server: no commands, no chat
+	# hook, no cosmetics, no menu. (_apply_visibility has already hidden the UI.)
+	if not _is_wj_server():
+		return
 	if open:
 		_set_free_mouse(true)
 
@@ -483,10 +487,17 @@ func _parse_cycle(spec: String) -> Array:
 
 # --- Visibility + cursor ------------------------------------------------------
 
+# True only on a Wee Johns server - the host (ServerTools) tags the lobby
+# wjserver=1. The whole mod stays dormant on every other server so it never
+# sends commands, styles chat, or shows its menu where it doesn't belong.
+func _is_wj_server() -> bool:
+	return Network.lobby_id != 0 and Steam.getLobbyData(Network.lobby_id, "wjserver") == "1"
+
+
 func _apply_visibility() -> void:
 	if not is_instance_valid(ui_layer):
 		return
-	var in_lobby: bool = Network.lobby_id != 0
+	var in_lobby: bool = _is_wj_server()
 	if ui_layer.visible != in_lobby:
 		ui_layer.visible = in_lobby
 		if not in_lobby and open:
@@ -3447,6 +3458,8 @@ func _on_node_added(n: Node) -> void:
 # big lobbies. Wrap it in a full-width horizontal ScrollContainer (wheel scrolls
 # it) with edge arrows when there are badges off-screen.
 func _wj_wrap_spectator_row(nav) -> void:
+	if not _is_wj_server():
+		return
 	if not is_instance_valid(nav) or not ("human_selection_hbox" in nav):
 		return
 	var hbox: Control = nav.human_selection_hbox
@@ -3778,6 +3791,8 @@ func _hook_chat() -> void:
 
 func _on_chat_line(node: Node) -> void:
 	if not (node is Label) or node.has_meta("spc"):
+		return
+	if not _is_wj_server():
 		return
 	var raw := str(node.text)
 	node.set_meta("spc", true)
