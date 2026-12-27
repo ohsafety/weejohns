@@ -296,7 +296,7 @@ func _ready() -> void:
 	_rx_slots.compile("\\[ (\\S+) \\| (\\S+) \\| (\\S+) \\]")
 	get_tree().node_added.connect(_on_node_added)
 	_load_prefs()
-	print("[WeeJohnsServerPack] v1.27.0 Ready")
+	print("[WeeJohnsServerPack] v1.28.0 Ready")
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -3455,6 +3455,30 @@ func _on_node_added(n: Node) -> void:
 		_inject_join_button.call_deferred(n)
 	elif "target_human" in n and "all_securtiy_camera_badges" in n:
 		_wj_wrap_spectator_row.call_deferred(n)
+	elif "scenario_list" in n and "kit_list" in n:
+		_wj_inject_vip_scenario.call_deferred(n)
+
+
+# The base game's VIP mode has no briefing scenario, so the server borrows one. We
+# add a proper VIP scenario to the local scenario list; the server points the bandit
+# briefing at "wjvip_bandit" so Zelenomash get fitting text instead of hostage lines.
+func _wj_inject_vip_scenario(gm) -> void:
+	if not is_instance_valid(gm) or not ("scenario_list" in gm):
+		return
+	if gm.scenario_list.has("wjvip_bandit"):
+		return
+	var sc_script = load("res://levels/gamemodes/scenarios/scenario.gd")
+	if sc_script == null:
+		return
+	var sc = sc_script.new()
+	sc.name = "ZELENOMASH"
+	sc.color = Color(0.85, 0.22, 0.22)
+	sc.desc_lines = [
+		"Get your VIP to the extraction in one piece.",
+		"Answer the phones to call in reinforcements and push to the next point.",
+		"If the VIP goes down, the job's over - keep him alive.",
+	]
+	gm.scenario_list["wjvip_bandit"] = sc
 
 
 # --- Big-lobby spectator row (ported from UHM / MorePlayers) -------------------
