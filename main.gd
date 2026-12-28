@@ -5,7 +5,7 @@ extends Node
 # F7 opens the admin tools, for admins on Wee Johns or for whoever hosts a lobby.
 # Players without the mod aren't affected by any of it.
 
-const VERSION := "2.2.0"
+const VERSION := "2.6.0"
 const ACCENT := "ffb347"
 const GOLD := "ffd700"
 const REFRESH := 1.0
@@ -107,11 +107,15 @@ var win: Win = null
 var pop: Popups = null
 var cursor: Cursor = null
 var joiner: JoinButton = null
+var voices: Voices = null
+var field: Field = null
 var feed_box: VBoxContainer = null
 var queue_box: PanelContainer = null
 var queue_text: Label = null
 var queue_age := 999.0
 var tools: Tools = null
+var host: Host = null
+var updates: Updates = null
 var _players_audio: Array = []
 var _hum: AudioStreamPlayer = null
 var prefs := ConfigFile.new()
@@ -138,6 +142,17 @@ func _ready() -> void:
 	tools = Tools.new()
 	tools.m = self
 	add_child(tools)
+	host = Host.new()
+	host.m = self
+	add_child(host)
+	updates = Updates.new()
+	updates.key = "pack"
+	updates.folder = "WeeJohnsServerPack"
+	updates.title = "Wee Johns Server Pack"
+	updates.version = VERSION
+	updates.get_opt = func(k): return pref(k, k == "updates")
+	updates.set_opt = set_pref
+	add_child(updates)
 	print("[WeeJohnsServerPack] v%s Ready" % VERSION)
 
 
@@ -256,7 +271,7 @@ func _say_hello(delta: float) -> void:
 	if hello_tries >= 5:
 		old_server = true   # stop asking; an old server would show it as chat
 		return
-	if wj("hello 2"):
+	if wj("hello 2 " + VERSION):
 		hello_tries += 1
 
 
@@ -354,6 +369,12 @@ func _on_data(topic: String, d: Dictionary) -> void:
 			sound("win")
 			popup("top", "Achievement: %s" % d.name, "You can wear the title %s." % d.title, 7.0)
 			return
+		"cards":
+			field.deal(d.get("t", []).size())
+			return
+		"ping":
+			field.got_ping(d)
+			return
 		"loadout":
 			if bool(pref("popups", true)):
 				popup("shield", str(d.n).capitalize(), RARITY[int(d.t)][0], 5.0, Color(RARITY[int(d.t)][1]))
@@ -406,6 +427,12 @@ func _build_layer() -> void:
 	cursor = Cursor.new()
 	cursor.shut = close_menu
 	add_child(cursor)
+	field = Field.new()
+	field.m = self
+	layer.add_child(field)
+	voices = Voices.new()
+	voices.m = self
+	layer.add_child(voices)
 	pop = Popups.new()
 	pop.m = self
 	layer.add_child(pop)
@@ -1511,6 +1538,9 @@ class Ui:
 			s = s.left(-3)
 		return ("-" if n < 0 else "") + s + out
 
+	static func span_short(seconds: float) -> String:
+		return "%d:%02d" % [int(seconds / 60.0), int(seconds) % 60]
+
 	static func span(seconds: int) -> String:
 		if seconds < 3600:
 			return "%dm" % (seconds / 60)
@@ -1723,6 +1753,458 @@ class Cursor extends Node:
 
 
 # =============================================================================
+# Dropdowns and colours
+# =============================================================================
+
+# Godot's own open as windows on layer 1024, which is underneath these menus. These open on
+# the same layer as the menu they belong to.
+class Pop extends Button:
+	var over: Control = null
+	var sheet: PanelContainer = null
+
+	func _init() -> void:
+		focus_mode = Control.FOCUS_NONE
+		pressed.connect(func(): shut_pop() if over != null else open_pop())
+
+	func fill(_into: PanelContainer) -> void:
+		pass
+
+	func open_pop() -> void:
+		var layer := get_canvas_layer_node()
+		if layer == null:
+			return
+		over = Control.new()
+		over.theme = Ui.make_theme()
+		over.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		over.gui_input.connect(func(e):
+			if e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+				shut_pop())
+		sheet = PanelContainer.new()
+		sheet.add_theme_stylebox_override("panel", Ui.box(Ui.col("field"), Ui.col("fline"), 3, 4, 4))
+		over.add_child(sheet)
+		fill(sheet)
+		layer.add_child(over)
+		_place()
+
+	func shut_pop() -> void:
+		if over != null:
+			over.queue_free()
+			over = null
+
+	func is_open() -> bool:
+		return over != null
+
+	func _place() -> void:
+		var at := get_global_rect()
+		var room := over.get_viewport_rect().size
+		sheet.reset_size()
+		var big := sheet.size
+		var y := at.end.y + 2.0
+		if y + big.y > room.y - 6.0:
+			y = at.position.y - big.y - 2.0
+		sheet.position = Vector2(clampf(at.position.x, 6.0, maxf(room.x - big.x - 6.0, 6.0)), clampf(y, 6.0, maxf(room.y - big.y - 6.0, 6.0)))
+
+	func _process(_d: float) -> void:
+		if over == null:
+			return
+		if not is_visible_in_tree():
+			shut_pop()
+		else:
+			_place()      # the menu can be scrolled or dragged underneath
+
+	func _exit_tree() -> void:
+		shut_pop()
+
+
+# Used the way an OptionButton is.
+class Drop extends Pop:
+	signal item_selected(index: int)
+	var items: Array = []         # [text, metadata]
+	var selected := -1
+	var item_count: int:
+		get: return items.size()
+
+	func _ready() -> void:
+		alignment = HORIZONTAL_ALIGNMENT_LEFT
+		icon = Ui.glyph("down", 12, Ui.col("grptxt"))
+		icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		clip_text = true
+
+	func add_item(t: String) -> void:
+		items.append([t, null])
+		if selected < 0:
+			select(0)
+
+	func clear() -> void:
+		items.clear()
+		select(-1)
+
+	func select(i: int) -> void:
+		selected = i
+		text = str(items[i][0]) if i >= 0 and i < items.size() else ""
+
+	func get_item_text(i: int) -> String:
+		return str(items[i][0]) if i >= 0 and i < items.size() else ""
+
+	func set_item_metadata(i: int, v) -> void:
+		items[i][1] = v
+
+	func get_item_metadata(i: int):
+		return items[i][1]
+
+	func fill(into: PanelContainer) -> void:
+		var list := VBoxContainer.new()
+		list.add_theme_constant_override("separation", 0)
+		list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		for i in items.size():
+			var b := Button.new()
+			b.text = str(items[i][0])
+			b.focus_mode = Control.FOCUS_NONE
+			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			b.custom_minimum_size.y = 26
+			var on := i == selected
+			for s in ["normal", "hover", "pressed"]:
+				b.add_theme_stylebox_override(s, Ui.box(Ui.col("sel") if on or s != "normal" else Color.TRANSPARENT, Color.TRANSPARENT, 2, 8, 2))
+			b.add_theme_color_override("font_color", Color.WHITE if on else Ui.col("text"))
+			b.add_theme_color_override("font_hover_color", Color.WHITE)
+			b.add_theme_color_override("font_pressed_color", Color.WHITE)
+			b.pressed.connect(func():
+				select(i)
+				shut_pop()
+				item_selected.emit(i))
+			list.add_child(b)
+		var sc := ScrollContainer.new()
+		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		sc.custom_minimum_size = Vector2(maxf(size.x - 8.0, list.get_combined_minimum_size().x + 14.0), minf(items.size() * 26.0, 312.0))
+		sc.add_child(list)
+		into.add_child(sc)
+
+
+# Used the way a ColorPickerButton is.
+class Swatch extends Pop:
+	signal color_changed(c: Color)
+	var color := Color.WHITE:
+		set(v):
+			color = v
+			queue_redraw()
+	var edit_alpha := true
+
+	func _draw() -> void:
+		var r := Rect2(Vector2.ZERO, size).grow(-5.0)
+		draw_rect(r, Color("9a9a9a"))
+		for x in ceili(r.size.x / 6.0):
+			for y in ceili(r.size.y / 6.0):
+				if (x + y) % 2 == 0:
+					draw_rect(Rect2(r.position + Vector2(x, y) * 6.0, Vector2(6, 6)).intersection(r), Color("d8d8d8"))
+		draw_rect(r, color)
+		draw_rect(r, Color(0, 0, 0, 0.6), false, 1.0)
+
+	func fill(into: PanelContainer) -> void:
+		var p := ColorPicker.new()
+		p.picker_shape = ColorPicker.SHAPE_HSV_RECTANGLE
+		p.edit_alpha = edit_alpha
+		# These parts open windows of their own, which would be hidden.
+		p.sampler_visible = false
+		p.color_modes_visible = false
+		p.presets_visible = false
+		p.can_add_swatches = false
+		p.color = color
+		p.color_changed.connect(func(c):
+			color = c
+			color_changed.emit(c))
+		into.add_child(p)
+
+
+# =============================================================================
+# Updates
+# =============================================================================
+
+# Looks once per launch whether there's a newer version on GitHub, and can swap it in. A
+# download is only used if it matches the fingerprint published with it, says it's the version
+# it should be, and compiles in this copy of the game. The new one starts with the next launch.
+class Updates extends Node:
+	signal changed
+	const RAW := "https://raw.githubusercontent.com/ohsafety/weejohns/main/"
+	const PAGE := "https://github.com/ohsafety/weejohns#install"
+	const GROUP := "wj_update_cards"
+	var base := RAW
+	var key := ""                 # its entry in version.json
+	var folder := ""              # what the mod's folder is called
+	var title := ""
+	var version := ""
+	var get_opt: Callable         # of "updates" and "auto_update"
+	var set_opt: Callable
+	var state := "idle"           # idle, checking, current, available, working, done, failed
+	var latest := {}
+	var problem := ""
+	var later := false
+	var card: PanelContainer = null
+	var root := OS.get_executable_path().get_base_dir()
+
+	func _ready() -> void:
+		if bool(get_opt.call("updates")):
+			await get_tree().create_timer(2.0, true, false, true).timeout
+			check()
+
+	static func newer(a: String, b: String) -> bool:
+		var x := a.split(".")
+		var y := b.split(".")
+		for i in maxi(x.size(), y.size()):
+			var p := int(x[i]) if i < x.size() else 0
+			var q := int(y[i]) if i < y.size() else 0
+			if p != q:
+				return p > q
+		return false
+
+	func _set_state(to: String, why := "") -> void:
+		state = to
+		problem = why
+		_card()
+		changed.emit()
+
+	# Calls back with the bytes, or null.
+	func _fetch(path: String, most: int, back: Callable) -> void:
+		var http := HTTPRequest.new()
+		http.timeout = 30.0
+		http.body_size_limit = most
+		add_child(http)
+		http.request_completed.connect(func(result: int, code: int, _h, body: PackedByteArray):
+			http.queue_free()
+			back.call(body if result == HTTPRequest.RESULT_SUCCESS and code == 200 else null))
+		if http.request(base + path) != OK:
+			http.queue_free()
+			back.call(null)
+
+	func check() -> void:
+		if state in ["checking", "working", "done"]:
+			return
+		_set_state("checking")
+		_fetch("version.json", 65536, func(body):
+			var all = JSON.parse_string(body.get_string_from_utf8()) if body != null else null
+			var mine = all.get(key) if all is Dictionary else null
+			if not (mine is Dictionary and str(mine.get("version", "")).replace(".", "").is_valid_int() and str(mine.get("sha256", "")).length() == 64):
+				_set_state("failed", "Couldn't reach GitHub to check.")
+				return
+			latest = mine
+			if not newer(str(mine.version), version):
+				_set_state("current")
+				return
+			_set_state("available")
+			if bool(get_opt.call("auto_update")):
+				install())
+
+	func install() -> void:
+		if state in ["working", "done"] or latest.is_empty():
+			return
+		_set_state("working")
+		_fetch(str(latest.get("file", "")), 8388608, func(body):
+			if body == null:
+				_set_state("failed", "The download didn't work. Try again in a moment.")
+				return
+			var text_of: String = body.get_string_from_utf8()
+			var ctx := HashingContext.new()
+			ctx.start(HashingContext.HASH_SHA256)
+			ctx.update(body)
+			if ctx.finish().hex_encode() != str(latest.sha256):
+				_set_state("failed", "The download doesn't match what was published, so it wasn't used. If it's brand new, try again in ten minutes.")
+				return
+			if not text_of.contains('VERSION := "%s"' % latest.version):
+				_set_state("failed", "The download isn't version %s, so it wasn't used." % latest.version)
+				return
+			var trial := GDScript.new()
+			trial.source_code = text_of
+			if trial.reload() != OK:
+				_set_state("failed", "Version %s doesn't work with this version of the game, so you're keeping yours." % latest.version)
+				return
+			var done := _put(body)
+			if done == 0:
+				_set_state("failed", "Couldn't replace the mod's files. Get it from the download page instead.")
+			else:
+				print("[%s] Updated to %s, %d copies" % [folder, latest.version, done])
+				_set_state("done"))
+
+	# Every copy there is, as any of them could be the one that loads next time: next to the
+	# game (the installer), in the mods folder (ULM), or in a zip in there.
+	func _put(body: PackedByteArray) -> int:
+		var done := 0
+		for dir in [root.path_join(folder), root.path_join("mods").path_join(folder)]:
+			if FileAccess.file_exists(dir.path_join("main.gd")):
+				var ok := _write(dir.path_join("main.gd"), body)
+				if ok:
+					_write(dir.path_join("mod.json"), _about(FileAccess.get_file_as_string(dir.path_join("mod.json")) if FileAccess.file_exists(dir.path_join("mod.json")) else ""))
+				else:
+					return 0
+				done += 1
+		var mods := root.path_join("mods")
+		if DirAccess.dir_exists_absolute(mods):
+			for f in DirAccess.get_files_at(mods):
+				if f.get_extension().to_lower() == "zip" and _in_zip(mods.path_join(f), body):
+					done += 1
+		return done
+
+	# mod.json with the new version. Whether it's switched on stays as it was.
+	func _about(now: String) -> PackedByteArray:
+		var d = JSON.parse_string(now) if now != "" else null
+		if not d is Dictionary:
+			d = {"name": title, "enabled": true}
+		d["version"] = str(latest.version)
+		return JSON.stringify(d).to_utf8_buffer()
+
+	# Written beside the old file first, so a crash halfway can't leave half a mod.
+	func _write(path: String, body: PackedByteArray) -> bool:
+		var f := FileAccess.open(path + ".new", FileAccess.WRITE)
+		if f == null:
+			return false
+		f.store_buffer(body)
+		f.close()
+		if FileAccess.get_file_as_bytes(path + ".new") != body:
+			DirAccess.remove_absolute(path + ".new")
+			return false
+		if DirAccess.rename_absolute(path + ".new", path) != OK:
+			DirAccess.remove_absolute(path + ".new")
+			return false
+		return true
+
+	func _in_zip(path: String, body: PackedByteArray) -> bool:
+		var zip := ZIPReader.new()
+		if zip.open(path) != OK:
+			return false
+		var names := zip.get_files()
+		if not names.has(folder + "/main.gd"):
+			zip.close()
+			return false
+		var fresh := ZIPPacker.new()
+		var temp := OS.get_user_data_dir().path_join("wj_update_%s.zip" % key)
+		if fresh.open(temp) != OK:
+			zip.close()
+			return false
+		for n in names:
+			if n.ends_with("/"):
+				continue
+			var data := zip.read_file(n)
+			if n == folder + "/main.gd":
+				data = body
+			elif n == folder + "/mod.json":
+				data = _about(data.get_string_from_utf8())
+			fresh.start_file(n)
+			fresh.write_file(data)
+			fresh.close_file()
+		fresh.close()
+		zip.close()
+		var whole := FileAccess.get_file_as_bytes(temp)
+		DirAccess.remove_absolute(temp)
+		return not whole.is_empty() and _write(path, whole)
+
+	# --- On the main menu ---
+
+	func _process(_d: float) -> void:
+		if card == null:
+			return
+		var menu = Globals.main.main_menu if Globals.main != null else null
+		card.visible = Network.lobby_id == 0 and menu != null and is_instance_valid(menu) and menu.is_visible_in_tree() \
+				and not get_tree().get_nodes_in_group("wj_menus").any(func(o): return is_instance_valid(o) and o.visible)
+		var y := 14.0
+		for c in get_tree().get_nodes_in_group(GROUP):
+			if c == card:
+				break
+			if c.visible:
+				y += c.size.y + 8.0
+		card.position = Vector2(card.get_viewport_rect().size.x - card.size.x - 14.0, y)
+
+	func _card() -> void:
+		if card != null:
+			card.get_parent().queue_free()
+			card = null
+		var silent := state == "failed" and latest.is_empty()       # just no internet
+		if later or silent or not state in ["available", "working", "done", "failed"]:
+			return
+		var layer := CanvasLayer.new()
+		layer.layer = 1062
+		add_child(layer)
+		card = PanelContainer.new()
+		card.theme = Ui.make_theme()
+		card.add_theme_stylebox_override("panel", Ui.box(["ffffff", 0.0, "ffffe1", 0.4, "f7f3c8", 1.0], Color("7a7a66"), 7, 14, 10))
+		card.custom_minimum_size.x = 380
+		card.add_to_group(GROUP)
+		layer.add_child(card)
+		var all := Ui.stack([], 7)
+		card.add_child(all)
+		var dark := Color("1a1a1a")
+		var line := func(t: String) -> void:
+			var l := Ui.para(t, "text")
+			l.add_theme_color_override("font_color", dark)
+			if l.label_settings != null:
+				l.label_settings = l.label_settings.duplicate()
+				l.label_settings.font_color = dark
+			all.add_child(l)
+		var heads := {"available": "%s %s is out" % [title, latest.get("version", "")], "working": "Updating %s..." % title, "done": "%s is updated" % title, "failed": "%s didn't update" % title}
+		all.add_child(Ui.row([Ui.pic("logo", 24), Ui.text(heads[state], 15, Color("0a3a96"), true)], 9))
+		match state:
+			"available":
+				line.call("You have %s." % version)
+				for n in (latest.get("notes", []) as Array).slice(0, 4):
+					line.call("- " + str(n).left(140))
+				all.add_child(Ui.row([_push("Update now", install, "go"), _push("Later", func():
+					later = true
+					_card()), Ui.gap()]))
+				var keep := CheckBox.new()
+				keep.text = "Always update by itself from now on"
+				keep.focus_mode = Control.FOCUS_NONE
+				for c in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
+					keep.add_theme_color_override(c, dark)
+				keep.button_pressed = bool(get_opt.call("auto_update"))
+				keep.toggled.connect(func(v): set_opt.call("auto_update", v))
+				all.add_child(keep)
+			"done":
+				line.call("Version %s is in place. Restart the game to start using it." % latest.version)
+				all.add_child(Ui.row([_push("Got it", func():
+					later = true
+					_card(), "main"), Ui.gap()]))
+			"failed":
+				line.call(problem)
+				all.add_child(Ui.row([_push("Try again", func():
+					state = "available"
+					install(), "main"), _push("Download page", func(): OS.shell_open(PAGE)), _push("Later", func():
+					later = true
+					_card()), Ui.gap()]))
+
+	func _push(t: String, what: Callable, kind := "") -> Button:
+		var b := Button.new()
+		b.text = t
+		b.focus_mode = Control.FOCUS_NONE
+		Ui.dress(b, kind)
+		b.pressed.connect(func(): what.call())
+		return b
+
+	# --- In the settings page ---
+
+	func rows(p: Page, into: Control) -> void:
+		var line := Ui.row([])
+		into.add_child(line)
+		var draw_it := func() -> void:
+			if not is_instance_valid(line):
+				return
+			for c in line.get_children():
+				c.queue_free()
+			var words: String = {"idle": "Version %s." % version, "checking": "Version %s. Checking..." % version, "current": "Version %s, the newest there is." % version,
+				"available": "Version %s. %s is out." % [version, latest.get("version", "")], "working": "Downloading %s..." % latest.get("version", ""),
+				"done": "%s is in place. Restart the game to start using it." % latest.get("version", ""), "failed": "Version %s. %s" % [version, problem]}[state]
+			line.add_child(Ui.wide(Ui.para(words, "text")))
+			if state in ["available", "failed"] and not latest.is_empty():
+				line.add_child(p.button("Update now", func():
+					state = "available"
+					install(), "go"))
+			elif state in ["idle", "current", "failed"]:
+				line.add_child(p.button("Check now", check))
+		draw_it.call()
+		changed.connect(draw_it)
+		line.tree_exiting.connect(func():
+			if changed.is_connected(draw_it):
+				changed.disconnect(draw_it))
+		into.add_child(p.check("Look for updates when the game starts", bool(get_opt.call("updates")), func(v): set_opt.call("updates", v), "Asks GitHub which version is the newest. Nothing about you is sent."))
+		into.add_child(p.check("Install them by itself", bool(get_opt.call("auto_update")), func(v): set_opt.call("auto_update", v), "Downloads and swaps in the new version. It starts the next time you open the game."))
+
+# =============================================================================
 # Join Wee Johns, on the main menu
 # =============================================================================
 
@@ -1927,6 +2409,14 @@ class Page extends VBoxContainer:
 		b.mouse_exited.connect(func(): w.hint(""))
 		return b
 
+	# Text at the bottom of the window while the mouse is on something. A tooltip would open
+	# underneath the menu.
+	func hinted(c: Control, t: String) -> void:
+		if not c.has_meta("hint"):
+			c.mouse_entered.connect(func(): w.hint(str(c.get_meta("hint"))))
+			c.mouse_exited.connect(func(): w.hint(""))
+		c.set_meta("hint", t)
+
 	func field(placeholder: String, width := 0, value := "") -> LineEdit:
 		var f := LineEdit.new()
 		f.placeholder_text = placeholder
@@ -1937,9 +2427,8 @@ class Page extends VBoxContainer:
 			f.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		return f
 
-	func choice(options: Array, picked: int, changed: Callable, width := 0) -> OptionButton:
-		var o := OptionButton.new()
-		o.focus_mode = Control.FOCUS_NONE
+	func choice(options: Array, picked: int, changed: Callable, width := 0) -> Drop:
+		var o := Drop.new()
 		for x in options:
 			o.add_item(str(x))
 		if picked >= 0 and picked < options.size():
@@ -2034,14 +2523,15 @@ class Win extends Control:
 		"info": ["Rules and info", "info"], "gear": ["Menu settings", "gear"],
 		"dash": ["Overview", "home"], "staff": ["Players", "people"], "match": ["Maps and modes", "map"], "log": ["Game log", "log"],
 		"fun": ["Fun", "fun"], "mega": ["Announce", "mega"], "term": ["Console", "term"],
-		"lobby": ["Your lobby", "home"], "mine": ["Players", "people"]}
+		"lobby": ["Your lobby", "home"], "mine": ["Players", "people"], "rounds": ["Maps and rounds", "map"], "run": ["Runs itself", "speed"],
+		"give": ["Give items", "level"], "bans": ["Bans", "shield"], "hlog": ["Game log", "log"]}
 
 	func groups() -> Array:
 		match mode:
 			"admin":
 				return [["Right now", ["dash", "staff", "match"]], ["Records", ["log"]], ["Tools", ["fun", "mega", "term"]]]
 			"host":
-				return [["Your lobby", ["lobby", "mine", "fun", "mega"]], ["This PC", ["gear"]]]
+				return [["Your lobby", ["lobby", "mine", "rounds", "run"]], ["Records", ["hlog", "bans"]], ["Tools", ["give", "fun", "mega"]], ["This PC", ["gear"]]]
 		if m.on_wj():
 			return [["Start", ["home"]], ["Play", ["games", "duel"]], ["You", ["level", "colours", "titles"]], ["Server", ["top", "people", "info"]], ["This PC", ["gear"]]]
 		return [["Start", ["home"]], ["This PC", ["gear"]]]
@@ -2273,7 +2763,7 @@ class Win extends Control:
 		if t != "":
 			status.text = t
 		else:
-			status.text = usual if usual != "" else "F6 opens and closes your menu. Esc closes any window."
+			status.text = usual if usual != "" else ("F6" if mode == "player" else "F7") + " opens and closes this. Esc closes any window."
 
 	func _process(delta: float) -> void:
 		if not visible:
@@ -2445,6 +2935,368 @@ class Popups extends VBoxContainer:
 		tw.tween_interval(stay)
 		tw.tween_property(p, "modulate:a", 0.0, 0.5)
 		tw.tween_callback(p.queue_free)
+
+# =============================================================================
+# Who's speaking
+# =============================================================================
+
+# Lists the voices you can hear right now, on any server. Someone too far away to hear isn't
+# listed, so it never gives away more than your ears do. Each voice has its own stream in the
+# game; one whose buffer is moving is one that's talking.
+class Voices extends VBoxContainer:
+	const SHOW := 5
+	const HOLD := 0.45
+	var m
+	var total := {}               # player -> seconds heard in this lobby
+	var _now := {}                # player -> {"from", "last", "how"}
+	var _seen := {}               # stream -> room in its buffer last time
+	var _most := {}               # stream -> room when it is empty
+	var _rows := {}
+	var _wait := 0.0
+	var _lobby := 0
+
+	func _ready() -> void:
+		position = Vector2(14, 372)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_theme_constant_override("separation", 3)
+		theme = Ui.make_theme()
+
+	func talking(id: int) -> bool:
+		return _now.has(id)
+
+	func muted(id: int) -> bool:
+		return is_zero_approx(float(SaveSystem.settings_user_volumes.get(id, 1.0)))
+
+	# The same volume setting as the game's own slider.
+	func mute(id: int, on: bool) -> void:
+		SaveSystem.settings_user_volumes[id] = 0.0 if on else 1.0
+		SaveSystem.save_settings()
+
+	func _process(delta: float) -> void:
+		if Network.lobby_id != _lobby:
+			_lobby = Network.lobby_id
+			total.clear()
+			_now.clear()
+			_most.clear()
+		# Every frame, as a short word can come and go between slower checks.
+		if Network.lobby_id != 0:
+			_listen()
+		_wait -= delta
+		if _wait > 0.0:
+			return
+		_wait = 0.1
+		var t := Time.get_ticks_msec() / 1000.0
+		for id in _now.keys():
+			if t - float(_now[id].last) > HOLD:
+				_now.erase(id)
+		_draw_rows(t)
+
+	func _listen() -> void:
+		var main = Globals.main
+		var cam := get_viewport().get_camera_3d()
+		var ear: Vector3 = cam.global_position if cam != null else Vector3.INF
+		var fresh := {}
+		for d in [[main.lobby_comms_device, ""], [main.team_select_comms_device, ""], [main.camera_comms_device, "Spectators"]]:
+			for p in Globals.get_all_players():
+				if p.comms_center != null and _moving(d[0], p.comms_center.network, fresh):
+					_heard(p.id, d[1])
+		var radio = main.radio_comms_device
+		for h in Globals.get_all_humans():
+			# Teammates on the radio come out of your own set, or out of one close by.
+			if _moving(radio, h.radio_audio_player, fresh) and radio.transmitting_human_id != 0 and _near(h.radio_audio_player, ear):
+				_heard(radio.transmitting_human_id, "Radio")
+			if _moving(radio, h.radio_speech_audio_player, fresh) and _near(h.radio_speech_audio_player, ear):
+				_heard(h.id, "Nearby")
+			for d in [main.speech_comms_device, main.pager_comms_device]:
+				if _moving(d, h.speech_audio_player, fresh) and _near(h.speech_audio_player, ear):
+					_heard(h.id, "Nearby")
+		_seen = fresh
+
+	func _moving(device, stream, fresh: Dictionary) -> bool:
+		if not is_instance_valid(stream) or not device.audio_data_pairs.has(stream):
+			return false
+		var playback = device.audio_data_pairs[stream].playback
+		if playback == null:
+			return false
+		var key := [device, stream]
+		var room: int = playback.get_frames_available()
+		fresh[key] = room
+		_most[key] = maxi(int(_most.get(key, 0)), room)
+		return room < int(_most[key]) - 32 or _seen.has(key) and _seen[key] != room
+
+	func _near(stream, ear: Vector3) -> bool:
+		return ear != Vector3.INF and (stream.max_distance <= 0.0 or stream.global_position.distance_to(ear) < stream.max_distance)
+
+	func _heard(id: int, how: String) -> void:
+		if id <= 0 or id == Network.steam_id or muted(id):
+			return
+		var t := Time.get_ticks_msec() / 1000.0
+		if not _now.has(id):
+			_now[id] = {"from": t, "last": t, "how": how}
+		total[id] = float(total.get(id, 0.0)) + minf(t - float(_now[id].last), 0.3)
+		_now[id].last = t
+		if how == "Radio" or _now[id].how == "":
+			_now[id].how = how
+
+	func _draw_rows(t: float) -> void:
+		visible = bool(m.pref("voices", true)) and not _now.is_empty()
+		var order := _now.keys()
+		order.sort_custom(func(a, b): return _now[a].from < _now[b].from)
+		order = order.slice(0, SHOW)
+		for id in _rows.keys():
+			if not order.has(id):
+				_rows[id].queue_free()
+				_rows.erase(id)
+		for id in order:
+			if not _rows.has(id):
+				_rows[id] = _make(id)
+				add_child(_rows[id])
+			var long := int(t - float(_now[id].from))
+			var note := str(_now[id].how)
+			if long >= 10:
+				note += ("  " if note != "" else "") + "%d:%02d" % [int(long / 60.0), long % 60]
+			_rows[id].get_meta("note").text = note
+
+	func _make(id: int) -> Control:
+		var p := PanelContainer.new()
+		p.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		p.add_theme_stylebox_override("panel", Ui.box(Color(0, 0, 0, 0.55), Color("5cc14f"), 5, 8, 3))
+		var who := Ui.text(Steam.getFriendPersonaName(id).left(24), 14, Color.WHITE, true)
+		var note := Ui.text("", 12, Color(1, 1, 1, 0.75))
+		p.add_child(Ui.row([Ui.pic("sound", 16, Color("7be36c")), who, note], 7))
+		p.set_meta("note", note)
+		return p
+
+
+# =============================================================================
+# On the map: pings, the VIP's helmet, and the ready button
+# =============================================================================
+
+class Field extends Control:
+	const LIFE := 7.0
+	const HELMET := "res://human/cosmetic_layers/police/accessories/p_stsh_REF.tres"
+	var m
+	var pings := {}               # player -> {"at", "k", "t", "name"}
+	var waiting_key := false      # the options page is listening for a new key
+	var on_key: Callable
+	var ready_box: PanelContainer = null
+	var ready_note: Label = null
+	var ready_btn: Button = null
+	var _last_tap := -9999
+	var _last_at := Vector3.ZERO
+	var _slow := 0.0
+
+	func _ready() -> void:
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		theme = Ui.make_theme()
+		ready_box = PanelContainer.new()
+		ready_box.add_theme_stylebox_override("panel", Ui.box(Color(0, 0, 0, 0.7), Color("5cc14f"), 7, 10, 6))
+		ready_note = Ui.text("", 15, Color.WHITE, true)
+		ready_btn = Button.new()
+		ready_btn.focus_mode = Control.FOCUS_NONE
+		Ui.dress(ready_btn, "go")
+		ready_btn.pressed.connect(be_ready)
+		ready_box.add_child(Ui.row([ready_btn, ready_note], 10))
+		ready_box.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+		ready_box.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		ready_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
+		ready_box.offset_bottom = -104
+		ready_box.offset_top = -104
+		ready_box.visible = false
+		add_child(ready_box)
+
+	func gm():
+		var level = Globals.get_level() if Globals.main != null else null
+		return level.gamemode if level != null and is_instance_valid(level.gamemode) else null
+
+	func _process(delta: float) -> void:
+		var now := Time.get_ticks_msec() / 1000.0
+		for id in pings.keys():
+			if now - float(pings[id].t) > LIFE:
+				pings.erase(id)
+		queue_redraw()
+		_slow -= delta
+		if _slow > 0.0:
+			return
+		_slow = 0.25
+		_ready_state()
+		if m.on_wj():
+			_helmets()
+			_briefing()
+
+	func _unhandled_input(e: InputEvent) -> void:
+		if waiting_key:
+			return
+		if e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_F5 and ready_box.visible:
+			be_ready()
+			get_viewport().set_input_as_handled()
+		elif e is InputEventKey and e.pressed and not e.echo and e.keycode == int(m.pref("ping_key", KEY_N)):
+			ping()
+		elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_XBUTTON1:
+			ping()
+
+	# While the options page waits for a key, it gets the next one pressed.
+	func _input(e: InputEvent) -> void:
+		if not waiting_key or not (e is InputEventKey and e.pressed):
+			return
+		waiting_key = false
+		get_viewport().set_input_as_handled()
+		if not e.keycode in [KEY_ESCAPE, KEY_F5, KEY_F6, KEY_F7, KEY_F8, KEY_F9, KEY_F10]:
+			m.set_pref("ping_key", e.keycode)
+		if on_key.is_valid():
+			on_key.call()
+
+	# --- Pings ---
+
+	func ping() -> void:
+		if not m.on_wj() or not bool(m.pref("pings", true)) or m.menu_open():
+			return
+		var me = Globals.get_human_by_id(Network.steam_id)
+		var g = gm()
+		if me == null or not me.alive or me.is_arrested or g == null or not int(g.current_phase) in [2, 3]:
+			return
+		var now := Time.get_ticks_msec()
+		var danger := now - _last_tap < 400
+		var at: Vector3 = _last_at if danger else _aim(me)
+		_last_tap = -9999 if danger else now
+		_last_at = at
+		if at != Vector3.INF:
+			m.wj("ping %.2f %.2f %.2f %d" % [at.x, at.y, at.z, 1 if danger else 0])
+
+	# Where you're looking: the wall or floor, never a person or something being carried, so a
+	# ping can't be used to find out whether somebody is there.
+	func _aim(me) -> Vector3:
+		var cam := get_viewport().get_camera_3d()
+		if cam == null:
+			return Vector3.INF
+		var from := cam.global_position
+		var to := from - cam.global_basis.z * 180.0
+		var q := PhysicsRayQueryParameters3D.create(from, to)
+		q.collision_mask = 727
+		var skip: Array[RID] = []
+		for i in 24:
+			q.exclude = skip
+			var hit: Dictionary = me.get_world_3d().direct_space_state.intersect_ray(q)
+			if hit.is_empty():
+				return Vector3.INF
+			if hit.collider is HumanBone or hit.collider is Item:
+				skip.append(hit.rid)
+				continue
+			return hit.position + hit.normal * 0.05
+		return Vector3.INF
+
+	func got_ping(d: Dictionary) -> void:
+		var id := int(str(d.get("id", "0")))
+		if not bool(m.pref("pings", true)) or m.voices.muted(id):
+			return
+		var known: bool = pings.has(id) and pings[id].at.distance_to(Vector3(float(d.x), float(d.y), float(d.z))) < 0.1
+		pings[id] = {"at": Vector3(float(d.x), float(d.y), float(d.z)), "k": int(d.get("k", 0)), "t": Time.get_ticks_msec() / 1000.0, "name": Steam.getFriendPersonaName(id).left(18)}
+		m.sound("balloon" if int(d.get("k", 0)) == 1 else "click", 1.3 if known else 1.0, 0.8)
+
+	func _draw() -> void:
+		var cam := get_viewport().get_camera_3d()
+		if cam == null or pings.is_empty() or m.menu_open():
+			return
+		var now := Time.get_ticks_msec() / 1000.0
+		var room := size
+		var font := get_theme_default_font()
+		for id in pings:
+			var p: Dictionary = pings[id]
+			var age := now - float(p.t)
+			var see := clampf(LIFE - age, 0.0, 1.0)
+			var c := Color("ff5a4d") if int(p.k) == 1 else Color("ffc24d")
+			var at := cam.unproject_position(p.at) * room / get_viewport().get_visible_rect().size
+			var area := Rect2(Vector2(46, 60), room - Vector2(92, 200))
+			var off := cam.is_position_behind(p.at)
+			if off:
+				at = room - at
+			if off or not area.has_point(at):
+				# Off screen: sit on the edge, pointing the way.
+				var way := (at - room / 2.0).normalized() if at != room / 2.0 else Vector2.DOWN
+				var reach := minf(area.size.x / 2.0 / maxf(absf(way.x), 0.001), area.size.y / 2.0 / maxf(absf(way.y), 0.001))
+				at = room / 2.0 + way * reach
+				var side := way.orthogonal() * 8.0
+				draw_colored_polygon(PackedVector2Array([at + way * 24.0, at + way * 13.0 + side, at + way * 13.0 - side]), Color(c, see))
+			if age < 0.6:
+				draw_arc(at, 10.0 + age * 45.0, 0.0, TAU, 32, Color(c, 1.0 - age / 0.6), 2.0, true)
+			var half := 8.0
+			var gem := PackedVector2Array([at + Vector2(0, -half), at + Vector2(half, 0), at + Vector2(0, half), at + Vector2(-half, 0)])
+			draw_colored_polygon(PackedVector2Array([at + Vector2(0, -half - 3), at + Vector2(half + 3, 0), at + Vector2(0, half + 3), at + Vector2(-half - 3, 0)]), Color(0, 0, 0, 0.65 * see))
+			draw_colored_polygon(gem, Color(c, see))
+			var line := "%s  %dm" % [p.name, roundi(cam.global_position.distance_to(p.at))]
+			if int(p.k) == 1:
+				line = "DANGER  " + line
+			var wide := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+			var spot := Vector2(clampf(at.x - wide / 2.0, 8.0, room.x - wide - 8.0), at.y + 26.0)
+			draw_string_outline(font, spot, line, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 5, Color(0, 0, 0, 0.8 * see))
+			draw_string(font, spot, line, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 1, 1, see))
+
+	# --- Loadout cards ---
+
+	# The game always lays out four. Hides the spaces you weren't dealt a card for.
+	func deal(n: int) -> void:
+		var g = gm()
+		if g == null:
+			return
+		for i in 4:
+			var card = g.get("kit_listing_%d" % (i + 1))
+			if is_instance_valid(card):
+				card.visible = i < n
+
+	# --- The VIP's helmet ---
+
+	# An armoured VIP wears one of SMOG's helmets over their own look. A headshot that the
+	# armour stops knocks it off, as it does theirs.
+	func _helmets() -> void:
+		for h in Globals.get_all_humans():
+			if not is_instance_valid(h) or not h.is_vip or not h.alive or h.has_meta("wj_helmet"):
+				continue
+			var v = h.visual_layer_manager
+			# The game changes their clothes a few frames after making them the VIP. The head
+			# goes on last.
+			if not is_instance_valid(v) or not v.get_layers().any(func(l): return l.cosmetic_reference == v.HEAD_VIP):
+				continue
+			h.set_meta("wj_helmet", true)
+			if h.head.armor <= 0.0 or not ResourceLoader.exists(HELMET):
+				continue
+			v.add_visual_layer({"id": "accessory", "team": 2, "type": 0, "ref": load(HELMET), "skin_color": v.skin_color, "eye_color": v.eye_color,
+				"pattern1_index": 0, "pattern2_index": 0, "pattern3_index": 0, "pattern4_index": 0})
+			h.has_helmet = true
+
+	# SMOG's page in the buy menu, which would otherwise be the deathmatch one.
+	func _briefing() -> void:
+		var g = gm()
+		if g == null or not "saved_vip_id" in g or g.scenario_list.has("wjvip_police"):
+			return
+		var s = load("res://levels/gamemodes/scenarios/scenario.gd").new()
+		s.name = "SMOG"
+		s.color = Color(0.45, 0.65, 1.0)
+		s.desc_lines = ["Stop the VIP before all the calls are made.", "Arresting them pays more than killing them.", "They're armoured. Watch for the helmet and the shield."] as Array[String]
+		g.scenario_list["wjvip_police"] = s
+
+	# --- Ready ---
+
+	func _ready_state() -> void:
+		var d: Dictionary = m.data.get("ready", {})
+		var g = gm()
+		var show_it: bool = m.on_wj() and bool(d.get("on", false)) and g != null and int(g.current_phase) == 0 and not m.menu_open()
+		ready_box.visible = show_it
+		if not show_it:
+			return
+		var mine := bool(d.get("me", false))
+		ready_btn.visible = bool(d.get("in", true))
+		var label := "Not ready (F5)" if mine else "Ready (F5)"
+		if ready_btn.text != label:
+			ready_btn.text = label
+			Ui.dress(ready_btn, "main" if mine else "go")
+		var left := int(d.get("need", 0)) - int(d.get("n", 0))
+		ready_note.text = "%d ready. %s" % [int(d.get("n", 0)), "%d more to start sooner" % left if left > 0 else "Starting!"]
+
+	func be_ready() -> void:
+		m.send("!unready" if bool(m.data.get("ready", {}).get("me", false)) else "!ready")
+		m.sound("click")
 
 
 # =============================================================================
@@ -3950,6 +4802,11 @@ class Pages:
 			"term": return ConsolePage.new()
 			"lobby": return LobbyPage.new()
 			"mine": return MinePage.new()
+			"rounds": return RoundsPage.new()
+			"run": return RunPage.new()
+			"give": return GivePage.new()
+			"bans": return BansPage.new()
+			"hlog": return HostLogPage.new()
 		return HomePage.new()
 
 
@@ -4489,7 +5346,7 @@ class ColoursPage extends Page:
 			var edge := Color("ffd447") if on else (Color("7ab0ff") if id == chosen[0] else (Color("6fdc8c") if has_it(id) else Color("4a5265")))
 			for s in ["normal", "hover", "pressed"]:
 				b.add_theme_stylebox_override(s, Ui.box(Color("2b2f3a") if s != "normal" or id == chosen[0] else Color("1c1f27"), edge, 4, 6, 4))
-			b.tooltip_text = "Wearing" if on else ("Yours" if has_it(id) else "")
+			hinted(b, "Wearing" if on else ("Yours" if has_it(id) else ""))
 
 	func refresh(topic: String) -> void:
 		if topic == "me":
@@ -4544,12 +5401,11 @@ class ColoursPage extends Page:
 			block(p)
 		return hold
 
-	func picker(c: Color) -> ColorPickerButton:
-		var k := ColorPickerButton.new()
+	func picker(c: Color) -> Swatch:
+		var k := Swatch.new()
 		k.color = c
 		k.edit_alpha = false
 		k.custom_minimum_size = Vector2(52, 26)
-		k.focus_mode = Control.FOCUS_NONE
 		return k
 
 	static func block(node: Node) -> void:
@@ -4584,7 +5440,7 @@ class TitlesPage extends Page:
 		for a in m.data.get("server", {}).get("ach", []):
 			if str(a[4]) != "":
 				var c := chip(a[0], str(a[4]), have.has(a[0]), now, 0)
-				c.tooltip_text = str(a[1])
+				hinted(c, str(a[1]))
 				won.add_child(c)
 		add_child(Ui.scroll(all))
 		var open := int(me.get("tier", 0)) >= 3 or bool(me.get("admin", false))
@@ -4676,6 +5532,8 @@ class TopPage extends Page:
 class PeoplePage extends Page:
 	var list: VBoxContainer
 	var ask_in := 0.0
+	var redraw := 1.0
+	var heard: Array = []
 
 	func build() -> void:
 		var p := Ui.panel("Players here", self, true)
@@ -4698,6 +5556,13 @@ class PeoplePage extends Page:
 		if ask_in <= 0.0:
 			ask_in = 12.0
 			m.wj("players")
+		redraw -= d
+		if redraw <= 0.0:
+			redraw = 1.0
+			var now: Array = m.voices.total.keys().filter(func(i): return m.voices.talking(i))
+			if now != heard:
+				heard = now
+				fill()
 
 	func fill() -> void:
 		clear(list)
@@ -4715,6 +5580,11 @@ class PeoplePage extends Page:
 				bits.append(Ui.text("Admin", 12, "bad", true))
 			if p.mod:
 				bits.append(Ui.text("Has the mod", 12, "good"))
+			var pid := int(p.id)
+			if m.voices.talking(pid):
+				bits.append(Ui.text("Speaking", 12, "good", true))
+			elif float(m.voices.total.get(pid, 0.0)) >= 1.0:
+				bits.append(Ui.text("Spoke for %s" % Ui.span_short(m.voices.total[pid]), 12, "muted"))
 			bits.append(Ui.gap())
 			if me:
 				bits.append(Ui.text("You", 12, "muted"))
@@ -4725,6 +5595,9 @@ class PeoplePage extends Page:
 					w.body.ring.foe = str(p.n)
 					w.body.ring.state = "ready"
 					w.body.fill()))
+				bits.append(button("Unmute" if m.voices.muted(pid) else "Mute", func():
+					m.voices.mute(pid, not m.voices.muted(pid))
+					fill(), "", "Only for you. Hides their voice and typed messages."))
 				bits.append(button("Commend", func(): m.run("!commend " + p.id), "", "Thank a good player. It raises their karma."))
 				bits.append(button("Vote to kick", func(): w.ask("Start a vote to kick %s?" % p.n, Ui.para("Everyone here gets to vote.", "text"), "Start the vote", func(): m.run("!votekick " + p.id), "red")))
 				bits.append(button("Report", report.bind(p), "red"))
@@ -4766,7 +5639,8 @@ class InfoPage extends Page:
 		c.add_child(Ui.para("Everything here works from chat too: !stats, !shop, !slots, !report and the rest. Type !help for the list. Commands that need more ask you for it.", "text"))
 		var a := Ui.panel("About this mod", self)
 		a.add_child(Ui.para("Wee Johns Server Pack %s. It's free, it only changes what you see, and players without it aren't affected." % VERSION, "text"))
-		a.add_child(Ui.row([button("Check for a new version", func(): OS.shell_open(REPO + "/releases"), "", "Opens the download page in your browser.")]))
+		m.updates.rows(self, a)
+		a.add_child(Ui.row([button("Open its page on GitHub", func(): OS.shell_open(REPO))]))
 
 	func refresh(topic: String) -> void:
 		if topic == "server":
@@ -4775,21 +5649,44 @@ class InfoPage extends Page:
 
 class GearPage extends Page:
 	func build() -> void:
-		var s := Ui.panel("Sound", self)
+		var inside := VBoxContainer.new()
+		inside.add_theme_constant_override("separation", 10)
+		inside.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		add_child(Ui.tall(Ui.scroll(inside)))
+		var s := Ui.panel("Sound", inside)
 		s.add_child(slider("Volume", 0.0, 1.0, 0.05, float(m.pref("volume", 0.7)), func(v): return "%d%%" % roundi(v * 100), func(v):
 			m.set_pref("volume", v)
 			m.sound("coin")))
 		s.add_child(check("Mute menu and game sounds", bool(m.pref("mute", false)), func(v):
 			m.set_pref("mute", v)
 			w._mute_icon()))
-		var l := Ui.panel("Look", self)
+		var l := Ui.panel("Look", inside)
 		l.add_child(Ui.row([button("XP theme", func(): theme_to(false), "main" if Ui.P == LIGHT else ""), button("Dark theme", func(): theme_to(true), "main" if Ui.P == DARK else "")]))
-		var c := Ui.panel("While playing", self)
+		var c := Ui.panel("While playing", inside)
 		c.add_child(check("Pop-ups for coins, XP and loadouts", bool(m.pref("popups", true)), func(v): m.set_pref("popups", v)))
-		c.add_child(check("Kill feed in the top corner", bool(m.pref("killfeed", true)), func(v): m.set_pref("killfeed", v), "Your own kills and deaths. Only on Wee Johns."))
+		c.add_child(check("Show who's speaking", bool(m.pref("voices", true)), func(v): m.set_pref("voices", v), "On the left, on any server. Only voices you can hear. The timer shows after 10 seconds."))
+		c.add_child(check("Pings from teammates", bool(m.pref("pings", true)), func(v): m.set_pref("pings", v), "Marks a spot for teammates who have the mod. Press the key again quickly to mark danger. Muted players' pings are hidden."))
+		var pk := button("", func(): pass, "", "Click, then press the key you want. The first thumb button on a mouse always works too.")
+		var say := func(): pk.text = "Ping key: %s" % OS.get_keycode_string(int(m.pref("ping_key", KEY_N)))
+		say.call()
+		pk.pressed.connect(func():
+			pk.text = "Press a key..."
+			m.field.on_key = func():
+				if is_instance_valid(pk):
+					say.call()
+			m.field.waiting_key = true)
+		c.add_child(Ui.row([pk]))
+		c.add_child(check("Kill feed in the top corner", bool(m.pref("killfeed", true)), func(v): m.set_pref("killfeed", v), "Who killed you, and your own kills once you're out or the round is over. Only on Wee Johns."))
 		c.add_child(check("Hide other players' ! commands", bool(m.pref("hide_commands", true)), func(v): m.set_pref("hide_commands", v), "Keeps chat for actual talking."))
-		var k := Ui.panel("Keys", self)
-		k.add_child(Ui.para("F6: this menu.   F7: admin tools, or lobby tools when you host.   Esc: close.   F9: close every menu and hide a stuck cursor.   Space: play again in the games.", "text"))
+		var tw := Ui.panel("View, crosshair and performance", inside)
+		if Engine.has_meta("wjtweaks_node") and is_instance_valid(Engine.get_meta("wjtweaks_node")):
+			tw.add_child(Ui.row([Ui.para("These are in Wee Johns Tweaks, which has its own window on F10.", "text"), button("Open", func(): Engine.get_meta("wjtweaks_node").toggle.call_deferred())]))
+		else:
+			tw.add_child(Ui.para("These are in a separate mod, Wee Johns Tweaks. You don't have it loaded.", "text"))
+		var u := Ui.panel("Updates", inside)
+		m.updates.rows(self, u)
+		var k := Ui.panel("Keys", inside)
+		k.add_child(Ui.para("N or mouse thumb button: ping.   F5: ready, between rounds.   F6: this menu.   F7: admin tools, or lobby tools when you host.   Esc: close.   F9: close every menu and hide a stuck cursor.   Space: play again in the games.", "text"))
 
 	func theme_to(dark: bool) -> void:
 		m.set_pref("dark_mode", dark)
@@ -4884,13 +5781,14 @@ const TRICKS := [
 class AdminPage extends Page:
 	var who := ""
 	var who_name := ""
+	var who_mod := ""         # their version of the client mod
 	var picker: VBoxContainer
 	var wait := 0.0
 
 	func people() -> Array:
 		if m.on_wj():
 			return m.data.get("admin", {}).get("list", [])
-		return m._lobby_players().map(func(p): return {"id": str(p[0]), "n": p[1], "alive": m.tools.body_of(p[0]) != null, "team": -1})
+		return m._lobby_players().map(func(p): return {"id": str(p[0]), "n": p[1], "alive": m.host.quiet() or m.tools.body_of(p[0]) != null, "team": m.host.gm().player_stats.get(p[0], {}).get("team", 0) if m.host.gm() != null else -1})
 
 	func list_into(into: Control) -> void:
 		picker = VBoxContainer.new()
@@ -4911,10 +5809,15 @@ class AdminPage extends Page:
 			var b := button("%s%s%s" % [p.n, "   " + side if side != "" else "", "" if p.alive or side == "" or side == "Watching" else ", dead"], func():
 				who = p.id
 				who_name = p.n
+				who_mod = str(p.get("ver", ""))
 				fill()
 				picked(), "main" if p.id == who else "")
 			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			b.clip_text = true
+			if str(p.get("ver", "")) != "":
+				b.icon = Ui.glyph("logo", 15)
+				b.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+				hinted(b, "Has the client mod (%s)" % p.ver)
 			picker.add_child(b)
 
 	func picked() -> void:
@@ -4949,14 +5852,24 @@ class AdminPage extends Page:
 		if m.on_wj():
 			m.run("!%s %s" % [kind, who])
 		else:
-			w.toast(m.tools.act(kind, int(who)) if who.is_valid_int() else ("Pick one player for that." if who == "random" else ""))
+			var up: Array = m._lobby_players().map(func(p): return int(p[0])).filter(func(i): return m.tools.body_of(i) != null)
+			if who in ["all", "random"] and kind in ["bring", "goto"]:
+				w.toast("Pick one player for that.")
+			elif who in ["all", "random"] and up.is_empty():
+				w.toast("Nobody is alive right now.")
+			elif who == "all":
+				for i in up:
+					m.tools.act(kind, i)
+				w.toast("Done to %d players." % up.size())
+			else:
+				w.toast(m.tools.act(kind, up.pick_random() if who == "random" else int(who)))
 
 
 class DashPage extends AdminPage:
 	var tiles: HBoxContainer
 	var state: Label
 	var auto: CheckBox
-	var plan: OptionButton
+	var plan: Drop
 
 	func build() -> void:
 		tiles = HBoxContainer.new()
@@ -4968,7 +5881,7 @@ class DashPage extends AdminPage:
 		a.add_child(Ui.row([auto, Ui.gap(), Ui.text("What gets played"), plan]))
 		a.add_child(state)
 		var b := Ui.panel("This match", self)
-		b.add_child(Ui.row([button("End the round", func(): w.ask("End this round?", Ui.para("Everyone goes back to the waiting room.", "text"), "End it", func(): m.run("!endround"), "red"), "red"), button("Start a map vote", func(): m.run("!forcevote")), button("Slow motion", func(): m.run("!slowmo 6")), button("Draw the lottery", func(): m.run("!lottery draw"))]))
+		b.add_child(Ui.row([button("End the round", func(): w.ask("End this round?", Ui.para("Everyone goes back to the waiting room.", "text"), "End it", func(): m.run("!endround"), "red"), "red"), button("Start a map vote", func(): m.run("!forcevote")), button("Mix the teams", func(): m.run("!rebalance now"), "", "Random, but evened out by how people play. During a round it waits until it's over."), button("Slow motion", func(): m.run("!slowmo 6")), button("Draw the lottery", func(): m.run("!lottery draw"))]))
 		var c := Ui.panel("Latest", self, true)
 		picker = VBoxContainer.new()
 		picker.add_theme_constant_override("separation", 1)
@@ -4983,6 +5896,8 @@ class DashPage extends AdminPage:
 		clear(tiles)
 		tiles.add_child(Ui.tile("Players", str(d.list.size())))
 		tiles.add_child(Ui.tile("Alive", str(d.list.filter(func(p): return p.alive).size())))
+		if d.has("modders"):
+			tiles.add_child(Ui.tile("With the mod", "%d of %d" % [d.list.filter(func(p): return str(p.get("ver", "")) != "").size(), d.list.size()]))
 		tiles.add_child(Ui.tile("Playing", "%s, %s" % [str(d.mode).capitalize(), d.map] if d.map != "" else "Between maps"))
 		tiles.add_child(Ui.tile("Jackpot", Ui.commas(int(d.jackpot)), "coin"))
 		tiles.add_child(Ui.tile("Server speed", "%d fps" % int(d.fps)))
@@ -4993,7 +5908,7 @@ class DashPage extends AdminPage:
 			all.append(["Only %s" % str(x).capitalize(), str(x).to_lower()])
 		for x in d.presets:
 			all.append(["Playlist: %s" % x, "preset " + str(x)])
-		if plan.item_count != all.size() and not plan.get_popup().visible:
+		if plan.item_count != all.size() and not plan.is_open():
 			plan.clear()
 			for x in all:
 				plan.add_item(x[0])
@@ -5013,6 +5928,8 @@ class DashPage extends AdminPage:
 
 class StaffPage extends AdminPage:
 	var head: Label
+	var mod_line: Label
+	var count: Label
 
 	func build() -> void:
 		var two := HBoxContainer.new()
@@ -5021,12 +5938,16 @@ class StaffPage extends AdminPage:
 		var left := VBoxContainer.new()
 		left.custom_minimum_size.x = 290
 		two.add_child(left)
-		list_into(Ui.panel("Players", left, true))
+		var here := Ui.panel("Players", left, true)
+		count = Ui.para("")
+		here.add_child(count)
+		list_into(here)
 		var right := VBoxContainer.new()
 		right.add_theme_constant_override("separation", 10)
 		two.add_child(Ui.scroll(right))
 		head = Ui.text("Pick a player", 18, null, true)
-		right.add_child(head)
+		mod_line = Ui.para("")
+		right.add_child(Ui.stack([head, mod_line], 0))
 		var a := Ui.panel("Discipline", right)
 		var why := field("Reason (optional)")
 		var mins := field("", 60, "10")
@@ -5050,13 +5971,22 @@ class StaffPage extends AdminPage:
 
 	func picked() -> void:
 		head.text = who_name
+		mod_line.text = "Client mod %s" % who_mod if who_mod != "" else "Doesn't have the client mod"
+
+	func fill() -> void:
+		super()
+		var d: Dictionary = m.data.get("admin", {})
+		if d.has("modders"):
+			count.text = "%d of %d here have the client mod (marked W). Players who have ever used it: %d." % [d.list.filter(func(p): return str(p.get("ver", "")) != "").size(), d.list.size(), int(d.modders)]
 
 
 class MatchPage extends AdminPage:
 	var opts: VBoxContainer
 	var built := false
-	var maps: OptionButton
-	var modes: OptionButton
+	var theme_pick: Drop
+	var most: LineEdit
+	var maps: Drop
+	var modes: Drop
 
 	func build() -> void:
 		var a := Ui.panel("Play this now", self)
@@ -5071,6 +6001,12 @@ class MatchPage extends AdminPage:
 		for x in [["Mode's own", 0], ["3 min", 180], ["5 min", 300], ["7 min", 420], ["10 min", 600], ["15 min", 900]]:
 			bits.append(button(x[0], func(): m.run("!roundtime %d" % x[1])))
 		t.add_child(Ui.row(bits))
+		var v := Ui.panel("Next VIP round, and the lobby", self)
+		theme_pick = choice([], -1, func(i): m.run("!theme " + str(theme_pick.get_item_metadata(i))), 200)
+		most = field("", 60)
+		v.add_child(Ui.row([Ui.text("Theme"), theme_pick, Ui.gap(), Ui.text("Most players"), most, button("Save", func():
+			if most.text.is_valid_int():
+				m.run("!maxplayers " + most.text))]))
 		opts = Ui.panel("Match options", self, true)
 		fill()
 
@@ -5087,6 +6023,12 @@ class MatchPage extends AdminPage:
 			maps.add_item(str(x))
 			if x == d.map:
 				maps.select(maps.item_count - 1)
+		most.text = str(int(d.limit)) if d.has("limit") else ""
+		for x in [["Leave it to chance", "chance"], ["A random theme", "random"], ["No theme", "off"]] + d.get("themes", []).map(func(t): return [t[1], t[0]]):
+			theme_pick.add_item(str(x[0]))
+			theme_pick.set_item_metadata(theme_pick.item_count - 1, x[1])
+			if str(x[1]) == str(d.get("theme", "")):
+				theme_pick.select(theme_pick.item_count - 1)
 		clear(opts)
 		for o in d.opts:
 			var state := ["default", "on", "off"].find(str(o[1]))
@@ -5163,14 +6105,13 @@ class FunPage extends AdminPage:
 		left.custom_minimum_size.x = 290
 		two.add_child(left)
 		var p := Ui.panel("Who", left, true)
-		if m.on_wj():
-			p.add_child(Ui.row([Ui.wide(button("Everyone", func():
-				who = "all"
-				who_name = "Everyone"
-				fill())), Ui.wide(button("Someone at random", func():
-				who = "random"
-				who_name = "Someone"
-				fill()))]))
+		p.add_child(Ui.row([Ui.wide(button("Everyone", func():
+			who = "all"
+			who_name = "Everyone"
+			fill())), Ui.wide(button("Someone at random", func():
+			who = "random"
+			who_name = "Someone"
+			fill()))]))
 		list_into(p)
 		var right := Ui.wide(VBoxContainer.new())
 		right.add_theme_constant_override("separation", 10)
@@ -5279,20 +6220,600 @@ class ConsolePage extends Page:
 		out.text = "\n".join(t) if not t.is_empty() else "[color=#%s]Type a command, or press one below. Up and down bring back earlier ones.[/color]" % Ui.col("muted").to_html(false)
 
 
-# --- Your own lobby ---
+# =============================================================================
+# Running your own lobby
+# =============================================================================
+
+# Does the work behind the F7 pages when you host. Everything here uses what the game already
+# lets a host do, so nobody else needs anything installed. It does nothing in lobbies you
+# don't host, or on a server that has its own admin tools.
+class Host extends Node:
+	const ONE_TEAM := ["ARENA", "UNDERCOVER", "FREEPLAY"]
+	const PHASES := ["Waiting room", "Starting", "Setup", "Round on", "Round over", "Match over"]
+	const DEFAULTS := {
+		"auto": false, "need": 1, "delay": 20, "rounds": 5, "shuffle": true, "modes": [], "maps": [],
+		"tk_limit": 0, "welcome": "", "repeat": "", "repeat_min": 10,
+		"keep": false, "name": "", "limit": 0, "type": 2}
+	var m
+	var log: Array = []           # newest last: {"t", "k", "an", "bn", "x"}
+	var out := {}                 # player -> [when they can come back, name]
+	var strikes := {}             # player -> team kills in this lobby
+	var since := {}               # player -> when they arrived
+	var countdown := -1.0
+	var rounds := 0
+	var up_next: Array = []       # [level, mode] the lobby loads next
+	var _lobby := 0
+	var _wait := 0.0
+	var _phase := -1
+	var _here: Array = []
+	var _chat = null
+	var _loading := 0.0
+	var _in_lobby := 0.0
+	var _repeat := 0.0
+	var _said := 0.0
+	var _order: Array = []
+	var _mix := ""
+	var _greet := {}
+
+	func _ready() -> void:
+		Signalbuffer.human_killed.connect(_on_killed)
+
+	func of(key: String):
+		return m.pref("host_" + key, DEFAULTS[key])
+
+	func put(key: String, value) -> void:
+		m.set_pref("host_" + key, value)
+
+	func gm():
+		var level = Globals.get_level() if Globals.main != null else null
+		return level.gamemode if level != null and is_instance_valid(level.gamemode) and Globals.main.lobby_menu.in_level else null
+
+	func name_of(id: int) -> String:
+		return Steam.getFriendPersonaName(id)
+
+	func say(t: String, id := 0) -> void:
+		if id == 0 or Globals.get_player_by_id(id) != null:
+			Globals.send_system_message(id, t)
+
+	# You're in the round yourself, so who has died stays a mystery to you as well.
+	func playing() -> bool:
+		var g = gm()
+		return g != null and int(g.current_phase) in [2, 3] and m.tools.body_of(Network.steam_id) != null
+
+	# Whether to say nothing about who is dead: also when there's no round to be dead in.
+	func quiet() -> bool:
+		var g = gm()
+		return playing() or g == null or not int(g.current_phase) in [2, 3]
+
+	func note(kind: String, a: String, b := "", x := "") -> void:
+		log.append({"t": int(Time.get_unix_time_from_system()), "k": kind, "an": a, "bn": b, "x": x})
+		if log.size() > 500:
+			log = log.slice(-400)
+
+	# --- Every second ---
+
+	func _process(delta: float) -> void:
+		if Globals.main == null or not m.hosting():
+			_lobby = 0
+			return
+		if _lobby != Network.lobby_id:
+			_opened()
+		_wait -= delta / maxf(Engine.time_scale, 0.05)
+		if _wait > 0.0:
+			return
+		_wait = 1.0
+		_people()
+		_listen()
+		_gate()
+		var g = gm()
+		if g == null:
+			_phase = -1
+			_in_lobby += 1.0
+			_load_step()
+		else:
+			_in_lobby = 0.0
+			_watch(g)
+		if str(of("repeat")) != "":
+			_repeat += 1.0
+			if _repeat >= maxf(float(of("repeat_min")), 1.0) * 60.0:
+				_repeat = 0.0
+				say(str(of("repeat")))
+
+	func _opened() -> void:
+		_lobby = Network.lobby_id
+		log.clear()
+		out.clear()
+		strikes.clear()
+		since.clear()
+		_here = []
+		_greet.clear()
+		countdown = -1.0
+		rounds = 0
+		up_next = []
+		_mix = ""
+		_order = []
+		_repeat = 0.0
+		if bool(of("keep")):
+			if str(of("name")) != "":
+				lobby_name(str(of("name")))
+			if int(of("limit")) >= 2:
+				lobby_limit(int(of("limit")))
+			lobby_type(int(of("type")))
+
+	func _people() -> void:
+		var now: Array = Network.lobby_verified_members.duplicate()
+		for id in now:
+			if not _here.has(id):
+				since[id] = Time.get_ticks_msec()
+				if id != Network.steam_id:
+					note("join", name_of(id), "", "joined")
+					_greet[id] = 5
+		for id in _here:
+			if not now.has(id):
+				note("join", name_of(id), "", "left")
+				_greet.erase(id)
+		_here = now
+		for id in _greet.keys():
+			if Globals.get_player_by_id(id) == null:
+				continue
+			_greet[id] -= 1
+			if _greet[id] <= 0:
+				_greet.erase(id)
+				if str(of("welcome")) != "":
+					say(str(of("welcome")).replace("{name}", name_of(id)), id)
+
+	# Lines of chat that reach you. Nothing you couldn't already read.
+	func _listen() -> void:
+		var me = Globals.get_player_by_id(Network.steam_id)
+		if me == null or me.comms_center == null or me.comms_center.system_messages_vbox == null or me.comms_center.system_messages_vbox == _chat:
+			return
+		_chat = me.comms_center.system_messages_vbox
+		_chat.child_entered_tree.connect(func(node):
+			if not m.hosting() or not node is Label:
+				return
+			var hit = m._rx_chat.search(str(node.text))
+			if hit != null:
+				note("chat", hit.get_string(1), "", hit.get_string(2)))
+
+	# Keeps out anyone who is out for a while.
+	func _gate() -> void:
+		for id in out.keys():
+			if Time.get_ticks_msec() > int(out[id][0]):
+				out.erase(id)
+			elif Network.lobby_verified_members.has(id):
+				Network.send(0, Network, "RPC_kick", [id])
+			elif Network.lobby_waitlisted_members.has(id):
+				Network.send(0, Network, "RPC_deny_entry", [id])
+
+	func _on_killed(human) -> void:
+		if not m.hosting() or gm() == null or int(gm().current_phase) != 3 or human.id <= 0:
+			return
+		var by: int = human.death_contributors[-1] if human.death_contributors.size() > 0 else 0
+		if by <= 0 or by == human.id:
+			note("kill", "", name_of(human.id))
+			return
+		var g = gm()
+		var same: bool = not ONE_TEAM.has(mode_now()) and g.player_stats.has(by) and g.player_stats.has(human.id) and g.get_player_stat(by, "team") == g.get_player_stat(human.id, "team")
+		note("tk" if same else "kill", name_of(by), name_of(human.id))
+		if not same:
+			return
+		strikes[by] = int(strikes.get(by, 0)) + 1
+		var most := int(of("tk_limit"))
+		if most <= 0 or by == Network.steam_id:
+			return
+		if int(strikes[by]) >= most:
+			say("%s was removed for team killing." % name_of(by))
+			remove(by, 10, false)
+		else:
+			say("That was a teammate. %d more and you're out." % (most - int(strikes[by])), by)
+
+	# --- Rounds and maps ---
+
+	func mode_now() -> String:
+		var mode = Globals.main.lobby_menu.selected_gamemode
+		return str(mode.name).to_upper() if mode != null else ""
+
+	func map_now() -> String:
+		var level = Globals.main.lobby_menu.selected_level
+		return str(level.name) if level != null else ""
+
+	# The maps a mode can be played on, the way the game's own list decides it.
+	func fits(level_idx: int, mode_idx: int) -> bool:
+		var l = Globals.level_references[level_idx]
+		var g = Globals.gamemode_references[mode_idx]
+		return l != null and g != null and (l.is_arena and g.compatable_with_arena or l.is_atkdef and g.compatable_with_atkdef or l.is_vip and g.compatable_with_vip)
+
+	func indexes(refs: Array) -> Array:
+		return range(refs.size()).filter(func(i): return refs[i] != null)
+
+	# Everything the lobby can go through by itself, in the order it will.
+	func _next() -> Array:
+		var modes: Array = of("modes")
+		var maps: Array = of("maps")
+		if _order.is_empty():
+			for g in indexes(Globals.gamemode_references):
+				var g_name := str(Globals.gamemode_references[g].name)
+				if g_name.to_upper() == "FREEPLAY" and not modes.has(g_name) or not modes.is_empty() and not modes.has(g_name):
+					continue
+				for l in indexes(Globals.level_references):
+					if fits(l, g) and (maps.is_empty() or maps.has(str(Globals.level_references[l].name))):
+						_order.append([l, g])
+			if bool(of("shuffle")):
+				_order.shuffle()
+			var last := [map_now(), mode_now()]
+			if _order.size() > 1 and [str(Globals.level_references[_order[0][0]].name), str(Globals.gamemode_references[_order[0][1]].name).to_upper()] == last:
+				_order.append(_order.pop_front())
+		return _order[0] if not _order.is_empty() else []
+
+	func reorder() -> void:
+		_order = []
+
+	func load_map(level_idx: int, mode_idx: int) -> void:
+		up_next = [level_idx, mode_idx]
+		_loading = 0.0
+		var g = gm()
+		if g != null:
+			g.return_to_lobby()
+
+	func _load_step() -> void:
+		var menu = Globals.main.lobby_menu
+		if menu.in_level or Network.lobby_verified_members.is_empty():
+			return
+		if up_next.is_empty():
+			# After a match, or when it's switched on in the lobby screen with someone there.
+			if not bool(of("auto")) or _in_lobby < 6.0 or Network.lobby_verified_members.size() < 2:
+				return
+			up_next = _next()
+			if up_next.is_empty():
+				return
+			_order.pop_front()
+		if _loading > 0.0:
+			_loading -= 1.0      # it's on its way
+			return
+		if _in_lobby < 2.0 or not Network.are_all_members_confirmed():
+			return
+		if menu.selected_level != Globals.level_references[up_next[0]] or menu.selected_gamemode != Globals.gamemode_references[up_next[1]]:
+			Network.send(0, menu, "RPC_update_lobby_settings", [up_next[0], up_next[1], Network.lobby_name])
+			menu.sync_settings.call_deferred()
+			return
+		_loading = 30.0
+		rounds = 0
+		note("map", "Map", "", "%s on %s" % [mode_now().capitalize(), map_now()])
+		menu._on_start_button_hold_pressed()
+		up_next = []
+
+	func teams(g) -> Array:
+		return [g.get_all_player_ids(1), g.get_all_player_ids(2)]
+
+	func can_start(g) -> String:
+		var t := teams(g)
+		var need := maxi(int(of("need")), 1)
+		if ONE_TEAM.has(mode_now()):
+			return "" if t[0].size() + t[1].size() >= (1 if mode_now() == "FREEPLAY" else maxi(need, 2)) else "Waiting for more players to pick a team."
+		return "" if t[0].size() >= need and t[1].size() >= need else "Waiting for %d on each team." % need
+
+	func _watch(g) -> void:
+		var phase := int(g.current_phase)
+		if phase != _phase:
+			if phase == 3 and _phase == 2:
+				rounds += 1
+			_phase = phase
+			countdown = -1.0
+		if phase != 0:
+			return
+		if _mix != "":
+			_mix_now(g)
+		if not bool(of("auto")):
+			return
+		_said += 1.0
+		if int(of("rounds")) > 0 and rounds >= int(of("rounds")):
+			var n := _next()
+			if not n.is_empty() and [str(Globals.level_references[n[0]].name), str(Globals.gamemode_references[n[1]].name).to_upper()] != [map_now(), mode_now()]:
+				_order.pop_front()
+				say("Next up: %s on %s." % [str(Globals.gamemode_references[n[1]].name).capitalize(), Globals.level_references[n[0]].name])
+				load_map(n[0], n[1])
+				return
+			rounds = 0
+		var why := can_start(g)
+		if why != "":
+			countdown = -1.0
+			if _said >= 40.0:
+				_said = 0.0
+				say(why)
+			return
+		if countdown < 0.0:
+			countdown = maxf(float(of("delay")), 3.0)
+			say("The round starts in %d seconds. Pick your team!" % int(countdown))
+			return
+		countdown -= 1.0
+		if countdown <= 0.0:
+			countdown = -1.0
+			g._on_start_match_button_hold_pressed()
+
+	func step(what: String) -> String:
+		var g = gm()
+		if g == null:
+			return "Load a map first."
+		var phase := int(g.current_phase)
+		match what:
+			"start":
+				if phase != 0:
+					return "The round has already started."
+				countdown = -1.0
+				g._on_start_match_button_hold_pressed()
+				return "Starting."
+			"cancel":
+				if phase != 1:
+					return "There's nothing to cancel."
+				g._on_cancel_button_hold_pressed()
+				return "Cancelled."
+			"skip":
+				if not phase in [1, 2, 3]:
+					return "There's nothing to skip right now."
+				g._on_skip_button_hold_pressed()
+				return "Skipped."
+			"lobby":
+				g.return_to_lobby()
+				return "Back to the lobby."
+		return ""
+
+	# The clock runs on every player's own game, so all of them are told.
+	func add_time(sec: float) -> String:
+		var g = gm()
+		if g == null or not int(g.current_phase) in [2, 3] or g.round_timer.is_stopped():
+			return "There's no clock running."
+		var left := maxf(g.round_timer.time_left + sec, 5.0)
+		g.round_timer.start(left)
+		for id in Network.lobby_verified_members:
+			if id != Network.steam_id:
+				Network.send(id, g, "RPC_start_phase", [int(g.current_phase), left, 0.0])
+		note("map", "You", "", "set the clock to %d:%02d" % [int(left / 60.0), int(left) % 60])
+		return "%d:%02d left." % [int(left / 60.0), int(left) % 60]
+
+	# --- Teams ---
+
+	func move(id: int, team: int) -> String:
+		var g = gm()
+		if g == null:
+			return "Load a map first."
+		if ONE_TEAM.has(mode_now()) and team == 2:
+			return "Everyone is on one team in this mode."
+		if int(g.current_phase) == 0:
+			g.RPC_request_join_team(id, team)
+			return "Moved %s." % name_of(id)
+		g.set_player_stat(id, "team", team)
+		Network.send(id, g, "RPC_update_joined_team", [team])
+		g.update_team_member_lists()
+		return "%s changes side the next time they spawn." % name_of(id)
+
+	func mix(how: String) -> String:
+		var g = gm()
+		if g == null or ONE_TEAM.has(mode_now()):
+			return "There aren't two teams to change right now."
+		_mix = how
+		if int(g.current_phase) == 0:
+			_mix_now(g)
+			return "Done."
+		return "That happens once this round is over."
+
+	func _mix_now(g) -> void:
+		var t := teams(g)
+		var all: Array = t[0] + t[1]
+		var how := _mix
+		_mix = ""
+		if ONE_TEAM.has(mode_now()) or all.size() < 2:
+			return
+		if how == "swap":
+			for id in all:
+				g.RPC_request_join_team(id, 2 if t[0].has(id) else 1)
+			say("The teams have swapped sides.")
+		else:
+			all.shuffle()
+			for i in all.size():
+				g.RPC_request_join_team(all[i], 1 if i % 2 == 0 else 2)
+			say("The teams have been mixed: %d v %d." % [ceili(all.size() / 2.0), int(all.size() / 2.0)])
+
+	# Puts someone back in the round, or starts them again with full health.
+	func respawn(id: int) -> String:
+		var g = gm()
+		if g == null or not int(g.current_phase) in [2, 3]:
+			return "You can do that once a round is on."
+		if not int(g.get_player_stat(id, "team")) in [1, 2]:
+			return "%s isn't on a team." % name_of(id)
+		g.distributed_kit_player_ids.erase(id)
+		var h = g.respawn_player(id)
+		if h == null:
+			return "That didn't work."
+		_dress(g, h, id)
+		note("admin", "You", "", "brought back %s" % name_of(id))
+		return "%s is back in." % name_of(id)
+
+	# Their gear, a moment later, once the new body exists on their side.
+	func _dress(g, h, id: int) -> void:
+		await get_tree().create_timer(1.2).timeout
+		if not is_instance_valid(h) or not h.alive or not is_instance_valid(g):
+			return
+		if "saved_vip_id" in g:
+			if h.team == 2:
+				g.equip_human(h, "handcuffs")
+				g.distribute_kit(h, g.kit_list["vip_police_mid"])
+			else:
+				g.distribute_kit(h, g.kit_list["vip_bandit_grunt"])
+		elif not g.loadouts.is_empty():
+			g.equip_human(h, "knife_A" if h.team == 1 else "baton")
+			if int(g.get_player_stat(id, "kit_index")) < 0:
+				g.set_player_stat(id, "kit_index", randi() % g.loadouts.size())
+			g.distribute_kit(h)
+
+	# --- Keeping order ---
+
+	func warn(id: int, why: String) -> String:
+		var t := "WARNING from the host" + (": " + why if why != "" else ". Please play nicely.")
+		say(t, id)
+		var g = gm()
+		if g != null and g.context_menu != null:
+			Network.send(id, g.context_menu, "RPC_remote_add_announcement_to_queue", [t.to_upper()])
+		note("admin", "You", "", "warned %s" % name_of(id) + (": " + why if why != "" else ""))
+		return "Warned %s." % name_of(id)
+
+	# Out for some minutes. 0: they can come straight back.
+	func remove(id: int, minutes: int, by_you := true) -> String:
+		if id == Network.steam_id:
+			return "That's you."
+		if minutes > 0:
+			out[id] = [Time.get_ticks_msec() + minutes * 60000, name_of(id)]
+		note("admin", "You" if by_you else "Team kill limit", "", "kicked %s" % name_of(id) + (" for %d min" % minutes if minutes > 0 else ""))
+		Network.send(0, Network, "RPC_kick", [id])
+		return "Kicked %s%s." % [name_of(id), " for %d minutes" % minutes if minutes > 0 else ""]
+
+	func ban(id: int) -> String:
+		if id == Network.steam_id:
+			return "That's you."
+		note("admin", "You", "", "banned %s" % name_of(id))
+		Network.send(0, Network, "RPC_ban", [id])
+		return "Banned %s." % name_of(id)
+
+	func unban(id: int) -> void:
+		SaveSystem.settings_banned_users.erase(id)
+		SaveSystem.save_settings()
+		out.erase(id)
+
+	# --- Items ---
+
+	func give(ids: Array, item: String) -> String:
+		var n := 0
+		for id in ids:
+			var h = m.tools.body_of(id)
+			if h != null:
+				Globals.spawn_object(item, id, h.midsection.global_position + Vector3(0, 0.6, 0) - h.midsection.global_transform.basis.z * 0.5)
+				n += 1
+		if n == 0:
+			return "Nobody there is alive right now."
+		# The game's own spawn menu does the same, so handing things out can't earn achievements.
+		if not Globals.achievements_disabled:
+			Globals.disable_achievements()
+		note("admin", "You", "", "gave %s to %s" % [item.replace("_", " "), name_of(ids[0]) if ids.size() == 1 else "%d players" % n])
+		return "Handed over." if n == 1 else "Given to %d players." % n
+
+	# --- The lobby itself ---
+
+	func lobby_name(t: String) -> void:
+		Network.set_lobby_name(t)
+		var menu = Globals.main.lobby_menu
+		menu.lobby_name_lineedit.text = t
+
+	func lobby_limit(n: int) -> void:
+		Network.lobby_member_limit = clampi(n, 2, 64)
+		Steam.setLobbyMemberLimit(Network.lobby_id, Network.lobby_member_limit)
+
+	func lobby_type(kind: int) -> void:
+		Network.lobby_type = kind as Steam.LobbyType
+		Steam.setLobbyType(Network.lobby_id, kind)
+
+	func lobby_password(t: String) -> void:
+		Network.lobby_password = t
+		Steam.setLobbyData(Network.lobby_id, "password_protected", str(t != ""))
+
+
+# --- The pages ---
 
 class LobbyPage extends AdminPage:
+	var tiles: HBoxContainer
+	var state: Label
+	var starts: Button
+	var strip: HBoxContainer
+
 	func build() -> void:
-		var p := Ui.panel("Lobby tools", self)
-		p.add_child(Ui.text("You're hosting this lobby", 18, null, true))
-		p.add_child(Ui.para("These work in any lobby you host, with or without other mods, and nobody else needs anything installed. Only you can use them.", "text"))
-		p.add_child(Ui.row([button("Players", func(): w.go("mine"), "main"), button("Fun", func(): w.go("fun")), button("Announce", func(): w.go("mega"))]))
+		tiles = HBoxContainer.new()
+		add_child(tiles)
+		var a := Ui.panel("This round", self)
+		state = Ui.para("", "text")
+		a.add_child(state)
+		strip = Ui.row([])
+		a.add_child(strip)
+		starts = button("Start the round", func(): done(m.host.step("start")), "go", "Skips the wait for anyone who hasn't picked a team.")
+		for b in [starts, button("Cancel the start", func(): done(m.host.step("cancel"))), button("Skip this part", func(): w.ask("Skip this part?", Ui.para("Setup goes straight to the round. A round that's on ends as if time ran out.", "text"), "Skip", func(): done(m.host.step("skip"))), "", "Setup goes to the round. A round ends as if time ran out."),
+			button("+2 min", func(): done(m.host.add_time(120.0))), button("-1 min", func(): done(m.host.add_time(-60.0))), Ui.gap(),
+			button("Back to the lobby", func(): w.ask("Leave this map?", Ui.para("Everyone goes back to the lobby screen.", "text"), "Leave", func(): done(m.host.step("lobby")), "red"), "red")]:
+			strip.add_child(b)
+		var p := Ui.panel("Your lobby", self)
+		var called := field("Lobby name", 0, Network.lobby_name)
+		called.max_length = 60
+		var most := field("", 60, str(Network.lobby_member_limit))
+		p.add_child(Ui.row([label("Name"), called, button("Save", func():
+			if called.text.strip_edges() != "":
+				m.host.lobby_name(called.text.strip_edges())
+				remember()
+				w.toast("Saved."))]))
+		p.add_child(Ui.row([label("Most players"), most, button("Save", func():
+			if most.text.is_valid_int():
+				m.host.lobby_limit(int(most.text))
+				most.text = str(Network.lobby_member_limit)
+				remember()
+				w.toast("Up to %d players." % Network.lobby_member_limit)), Ui.wide(Ui.para("The game is built for 8. More than that marks the lobby as modded in the list, and big lobbies are slower for everyone."))]))
+		p.add_child(Ui.row([label("Who can join"), choice(["Invited only", "Friends", "Anyone"], clampi(int(Network.lobby_type), 0, 2), func(i):
+			m.host.lobby_type(i)
+			remember(), 150), Ui.gap()]))
+		var word := field("No password", 200, Network.lobby_password)
+		p.add_child(Ui.row([label("Password"), word, button("Set", func():
+			m.host.lobby_password(word.text.strip_edges())
+			w.toast("Password set." if word.text.strip_edges() != "" else "No password now.")), Ui.gap()]))
+		p.add_child(check("Use this name, size and who can join next time too", bool(m.host.of("keep")), func(v):
+			m.host.put("keep", v)
+			remember()))
 		var q := Ui.panel("Good to know", self)
-		q.add_child(Ui.para("Kicking takes effect straight away and there is no ban list here: Wee Johns has the full version with levels, coins, reports, logs and a web panel."))
-		q.add_child(Ui.row([button("Play on Wee Johns", func(): w.toast("Leave this lobby, then press Join Wee Johns on the main menu."))]))
+		q.add_child(Ui.para("Everything here works in any lobby you host, and nobody else needs a mod. While you're alive in a round, these tools don't show you who has died."))
+		tick()
+
+	func label(t: String) -> Label:
+		var l := Ui.text(t)
+		l.custom_minimum_size.x = 110
+		return l
+
+	func remember() -> void:
+		if bool(m.host.of("keep")):
+			m.host.put("name", Network.lobby_name)
+			m.host.put("limit", Network.lobby_member_limit)
+			m.host.put("type", int(Network.lobby_type))
+
+	func done(t: String) -> void:
+		w.toast(t)
+		tick.call_deferred()
+
+	func _process(d: float) -> void:
+		wait -= d
+		if wait <= 0.0:
+			wait = 1.0
+			tick()
+
+	func tick() -> void:
+		if not m.hosting():
+			return
+		var g = m.host.gm()
+		clear(tiles)
+		tiles.add_child(Ui.tile("Players", "%d of %d" % [Network.lobby_verified_members.size(), Network.lobby_member_limit]))
+		if g != null:
+			var t: Array = m.host.teams(g)
+			tiles.add_child(Ui.tile("Teams", "%d v %d" % [t[0].size(), t[1].size()]))
+		tiles.add_child(Ui.tile("Playing", "%s, %s" % [m.host.mode_now().capitalize(), m.host.map_now()] if g != null else "In the lobby"))
+		tiles.add_child(Ui.tile("Your speed", "%d fps" % Engine.get_frames_per_second()))
+		if g == null:
+			state.text = "Pick a map under Maps and rounds, or in the game's own lobby screen."
+		else:
+			var left := int(g.round_timer.time_left) if not g.round_timer.paused and not g.round_timer.is_stopped() else 0
+			var phase := int(g.current_phase)
+			state.text = m.host.PHASES[phase] + (", %d:%02d left" % [int(left / 60.0), left % 60] if left > 0 else "") + (". Round %d on this map." % (m.host.rounds + (1 if phase < 3 else 0)))
+			if m.host.countdown > 0.0:
+				state.text += " Starts by itself in %d seconds." % int(m.host.countdown)
+		for b in strip.get_children():
+			if b is Button:
+				b.disabled = g == null
 
 
 class MinePage extends AdminPage:
+	var head: Label
+	var about: Label
+
 	func build() -> void:
 		var two := HBoxContainer.new()
 		two.add_theme_constant_override("separation", 10)
@@ -5302,15 +6823,315 @@ class MinePage extends AdminPage:
 		two.add_child(left)
 		list_into(Ui.panel("Players", left, true))
 		var right := Ui.wide(VBoxContainer.new())
+		right.add_theme_constant_override("separation", 10)
 		two.add_child(right)
-		var a := Ui.panel("With this player", right)
+		head = Ui.text("Pick a player", 18, null, true)
+		about = Ui.para("")
+		right.add_child(Ui.stack([head, about], 0))
+		var a := Ui.panel("Keep order", right)
+		var why := field("Reason (optional)")
+		var mins := field("", 60, "10")
+		a.add_child(Ui.row([Ui.text("Reason"), why, button("Warn", func(): go(func(id): return m.host.warn(id, why.text.strip_edges())), "", "They see it in chat and across the top of their screen.")]))
+		a.add_child(Ui.row([button("Kick", func(): sure("Kick %s?", "They can come straight back.", "Kick", func(id): return m.host.remove(id, 0)), "red"),
+			button("Kick for", func(): sure("Kick %s for a while?", "They can't come back until the time is up, or until you close this lobby.", "Kick", func(id): return m.host.remove(id, clampi(int(mins.text), 1, 10000))), "red"), mins, Ui.text("min"), Ui.gap(),
+			button("Ban for good", func(): sure("Ban %s?", "They can't join any lobby you host until you unban them. The Bans page has the list.", "Ban", func(id): return m.host.ban(id)), "red")]))
+		var t := Ui.panel("Team and round", right)
 		var g := GridContainer.new()
-		g.columns = 3
-		for x in [["slay", "Slay", "They die on the spot."], ["bring", "Bring to me", ""], ["goto", "Go to them", ""], ["freeze", "Freeze", ""], ["unfreeze", "Unfreeze", ""], ["disarm", "Disarm", ""]]:
-			var b := button(x[1], trick.bind(x[0]), "", x[2])
-			b.custom_minimum_size.y = 40
+		g.columns = 4
+		for x in [["To Zelenomash", func(id): return m.host.move(id, 1), "During a round it takes effect the next time they spawn."], ["To SMOG", func(id): return m.host.move(id, 2), "During a round it takes effect the next time they spawn."], ["To watching", func(id): return m.host.move(id, 0), ""], ["Bring back", func(id): return m.host.respawn(id), "Puts them in the round again with full health and a kit, even if they're alive."],
+			["Slay", func(id): return m.tools.act("slay", id), "They die on the spot."], ["Disarm", func(id): return m.tools.act("disarm", id), "Drops what they're holding."], ["Freeze", func(id): return m.tools.act("freeze", id), "Stops them on the spot until you unfreeze them."], ["Unfreeze", func(id): return m.tools.act("unfreeze", id), ""],
+			["Bring to me", func(id): return m.tools.act("bring", id), "You need to be alive."], ["Go to them", func(id): return m.tools.act("goto", id), "You need to be alive."], ["Steam profile", func(id):
+				Steam.activateGameOverlayToUser("steamid", id)
+				return "Opening it in the Steam overlay.", ""], ["Mute for me", func(id):
+				m.voices.mute(id, not m.voices.muted(id))
+				return ("Muted %s. Only for you." if m.voices.muted(id) else "Unmuted %s.") % who_name, "Press again to unmute. Only changes what you hear."]]:
+			var b := button(x[0], go.bind(x[1]), "", x[2])
+			b.custom_minimum_size.y = 36
 			g.add_child(Ui.wide(b))
-		a.add_child(g)
-		a.add_child(Ui.row([button("Kick", func():
-			if need():
-				w.ask("Kick %s?" % who_name, Ui.para("They can rejoin unless you change the lobby password.", "text"), "Kick", trick.bind("kick"), "red"), "red")]))
+		t.add_child(g)
+
+	func go(what: Callable) -> void:
+		if need():
+			w.toast(str(what.call(int(who))))
+			picked()
+
+	func sure(title: String, body: String, yes: String, what: Callable) -> void:
+		if need():
+			w.ask(title % who_name, Ui.para(body, "text"), yes, func(): w.toast(str(what.call(int(who)))), "red")
+
+	func picked() -> void:
+		head.text = who_name
+		var id := int(who)
+		var bits := PackedStringArray()
+		if m.host.since.has(id):
+			bits.append("Here for %d min" % int((Time.get_ticks_msec() - int(m.host.since[id])) / 60000.0))
+		if int(m.host.strikes.get(id, 0)) > 0:
+			bits.append("%d team kill%s" % [m.host.strikes[id], "" if int(m.host.strikes[id]) == 1 else "s"])
+		if id == Network.steam_id:
+			bits.append("That's you")
+		about.text = ". ".join(bits)
+
+
+class RoundsPage extends AdminPage:
+	var modes: Drop
+	var maps: Drop
+	var fit: Array = []
+	var mode_ids: Array = []
+	var sizes := {}
+	var opts: HFlowContainer
+
+	func build() -> void:
+		var a := Ui.panel("Play this", self)
+		mode_ids = m.host.indexes(Globals.gamemode_references)
+		var menu = Globals.main.lobby_menu
+		var now: int = mode_ids.find(Globals.gamemode_references.find(menu.selected_gamemode))
+		maps = choice([], -1, func(_i): pass, 200)
+		modes = choice(mode_ids.map(func(i): return Globals.gamemode_references[i].name), maxi(now, 0), func(_i): list_maps(), 200)
+		a.add_child(Ui.row([Ui.text("Mode"), modes, Ui.text("Map"), maps, button("Load it", func():
+			if maps.selected >= 0:
+				m.host.load_map(fit[maps.selected], mode_ids[modes.selected])
+				w.toast("Loading %s." % maps.get_item_text(maps.selected)), "go"), Ui.gap()]))
+		a.add_child(Ui.para("Ends the match that's on. Only maps this mode works on are listed."))
+		list_maps()
+		var r := Ui.panel("Round settings", self)
+		for x in [["Round length", "round_length_spinbox", "sec"], ["Starting money", "starting_cash_spinbox", "P"], ["Money needed to win the match", "target_profits_spinbox", "P"]]:
+			var f := field("", 90, str(int(menu.get(x[1]).value)))
+			var l := Ui.text(x[0])
+			l.custom_minimum_size.x = 210
+			sizes[x[1]] = f
+			r.add_child(Ui.row([l, f, Ui.text(x[2]), Ui.gap()]))
+		opts = HFlowContainer.new()
+		r.add_child(opts)
+		r.add_child(Ui.row([button("Use from the next map", save, "main"), Ui.wide(Ui.para("Changing the mode puts these back to that mode's own, so load the mode first."))]))
+		_options()
+		var t := Ui.panel("Teams", self)
+		t.add_child(Ui.row([button("Mix the teams", func(): w.toast(m.host.mix("mix")), "", "Random and even. During a round it waits until it's over."), button("Swap sides", func(): w.toast(m.host.mix("swap")), "", "Everyone goes to the other team. During a round it waits until it's over."), Ui.gap()]))
+
+	func list_maps() -> void:
+		fit = m.host.indexes(Globals.level_references).filter(func(l): return m.host.fits(l, mode_ids[modes.selected]))
+		maps.clear()
+		for l in fit:
+			maps.add_item(str(Globals.level_references[l].name))
+			if Globals.level_references[l] == Globals.main.lobby_menu.selected_level:
+				maps.select(maps.item_count - 1)
+
+	func _options() -> void:
+		clear(opts)
+		for node in Globals.main.lobby_menu.lobby_settings_vbox.get_children():
+			if node.has_meta("other_setting"):
+				opts.add_child(check(node.text, node.button_pressed, func(v):
+					if is_instance_valid(node):
+						node.button_pressed = v
+						Globals.main.lobby_menu.sync_settings()))
+
+	func save() -> void:
+		var menu = Globals.main.lobby_menu
+		for k in sizes:
+			if sizes[k].text.is_valid_int():
+				menu.get(k).value = int(sizes[k].text)
+			sizes[k].text = str(int(menu.get(k).value))
+		menu.sync_settings()
+		w.toast("Saved for the next map.")
+
+	func _process(_d: float) -> void:
+		pass
+
+
+class RunPage extends AdminPage:
+	var state: Label
+
+	func build() -> void:
+		var inside := VBoxContainer.new()
+		inside.add_theme_constant_override("separation", 10)
+		inside.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		add_child(Ui.tall(Ui.scroll(inside)))
+		var a := Ui.panel("Let it run itself", inside)
+		a.add_child(check("Start rounds and change maps for me", bool(m.host.of("auto")), func(v):
+			m.host.put("auto", v)
+			tick()))
+		state = Ui.para("", "text")
+		a.add_child(state)
+		a.add_child(slider("Players on each team", 1, 8, 1, int(m.host.of("need")), func(v): return "At least %d" % int(v), func(v): m.host.put("need", int(v)), "A round doesn't start with fewer."))
+		a.add_child(slider("Countdown", 5, 90, 5, int(m.host.of("delay")), func(v): return "%d sec" % int(v), func(v): m.host.put("delay", int(v)), "Time to pick a team once there are enough players."))
+		a.add_child(slider("Rounds per map", 0, 15, 1, int(m.host.of("rounds")), func(v): return "%d" % int(v) if v > 0 else "Stay", func(v): m.host.put("rounds", int(v)), "Stay keeps the map until the match is won."))
+		a.add_child(check("Shuffle the order", bool(m.host.of("shuffle")), func(v):
+			m.host.put("shuffle", v)
+			m.host.reorder()
+			tick()))
+		_ticks(a, "Modes", "modes", Globals.gamemode_references)
+		_ticks(a, "Maps", "maps", Globals.level_references)
+		var b := Ui.panel("Keep it friendly", inside)
+		b.add_child(slider("Team kills allowed", 0, 6, 1, int(m.host.of("tk_limit")), func(v): return "Any" if v <= 0 else "Out at %d" % int(v), func(v): m.host.put("tk_limit", int(v)), "They're warned each time, then kicked for 10 minutes. Counts for as long as the lobby is open."))
+		var hello := field("Welcome message for new players. {name} becomes their name", 0, str(m.host.of("welcome")))
+		hello.text_changed.connect(func(t): m.host.put("welcome", t.strip_edges()))
+		b.add_child(hello)
+		var again := field("Message to repeat in chat", 0, str(m.host.of("repeat")))
+		again.text_changed.connect(func(t): m.host.put("repeat", t.strip_edges()))
+		b.add_child(again)
+		b.add_child(slider("Repeat it every", 1, 60, 1, int(m.host.of("repeat_min")), func(v): return "%d min" % int(v), func(v): m.host.put("repeat_min", int(v))))
+		tick()
+
+	func _ticks(into: Control, title: String, key: String, refs: Array) -> void:
+		into.add_child(Ui.text(title, 13, null, true))
+		var f := HFlowContainer.new()
+		for i in m.host.indexes(refs):
+			var n := str(refs[i].name)
+			f.add_child(check(n.capitalize(), (m.host.of(key) as Array).has(n), func(v):
+				var now: Array = (m.host.of(key) as Array).duplicate()
+				now.erase(n)
+				if v:
+					now.append(n)
+				m.host.put(key, now)
+				m.host.reorder()
+				tick()))
+		into.add_child(f)
+
+	func _process(d: float) -> void:
+		wait -= d
+		if wait <= 0.0:
+			wait = 1.0
+			tick()
+
+	func tick() -> void:
+		if not m.hosting() or not is_instance_valid(state):
+			return
+		var n: Array = m.host.up_next if not m.host.up_next.is_empty() else m.host._next()
+		var t := "Nothing ticked under Modes or Maps means all of them, apart from Freeplay. "
+		if n.is_empty():
+			t = "None of those maps work with those modes. Tick more of either."
+		elif bool(m.host.of("auto")):
+			t += "Next: %s on %s." % [str(Globals.gamemode_references[n[1]].name).capitalize(), Globals.level_references[n[0]].name]
+		state.text = t
+
+
+class GivePage extends AdminPage:
+	var grid: HFlowContainer
+	var made := {}
+
+	func build() -> void:
+		var two := HBoxContainer.new()
+		two.add_theme_constant_override("separation", 10)
+		add_child(Ui.tall(two))
+		var left := VBoxContainer.new()
+		left.custom_minimum_size.x = 290
+		two.add_child(left)
+		var p := Ui.panel("Who gets it", left, true)
+		var quick: Array = []
+		for x in [["Everyone", "all"], ["Zelenomash", "1"], ["SMOG", "2"]]:
+			quick.append(Ui.wide(button(x[0], func():
+				who = x[1]
+				who_name = x[0]
+				w.toast("%s gets the next thing you pick." % x[0])
+				fill())))
+		p.add_child(Ui.row(quick, 4))
+		list_into(p)
+		var right := Ui.wide(VBoxContainer.new())
+		two.add_child(right)
+		var find := field("Search: rifle, medkit, plank...")
+		var r := Ui.panel("Pick something", right, true, null)
+		r.add_child(find)
+		grid = HFlowContainer.new()
+		grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		r.add_child(Ui.scroll(grid))
+		for id in items():
+			var b := button(str(id).replace("_", " "), give.bind(id))
+			b.icon = Globals.get_item_inventory_icon(id)
+			b.expand_icon = true
+			b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+			b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			b.custom_minimum_size = Vector2(136, 84)
+			b.clip_text = true
+			made[id] = b
+			grid.add_child(b)
+		find.text_changed.connect(func(t):
+			for id in made:
+				made[id].visible = t.strip_edges() == "" or str(id).replace("_", " ").containsn(t.strip_edges()))
+		r.add_child(Ui.para("Giving anything turns achievements off for everyone until the next map, as the game's own spawn menu does."))
+
+	# What can be picked up. Skips furniture and the parts of explosions.
+	func items() -> Array:
+		return Globals.object_list.keys().filter(func(k): return k != "box" and ResourceLoader.exists("res://assets/textures/item/inventory_icons/icon_%s_0.png" % k))
+
+	func give(id: String) -> void:
+		if not need():
+			return
+		var ids: Array = [int(who)] if not who in ["all", "1", "2"] else []
+		if ids.is_empty():
+			var g = m.host.gm()
+			if g != null:
+				ids = g.get_all_player_ids(1) + g.get_all_player_ids(2) if who == "all" else g.get_all_player_ids(int(who))
+		w.toast(m.host.give(ids, id) if not ids.is_empty() else "Nobody is on a team yet.")
+
+
+class BansPage extends AdminPage:
+	var list: VBoxContainer
+
+	func build() -> void:
+		var p := Ui.panel("Can't join your lobbies", self, true)
+		p.add_child(Ui.para("The same list as the game's own, so bans made in the pause menu are here too."))
+		list = VBoxContainer.new()
+		p.add_child(Ui.scroll(list))
+		fill()
+
+	func fill() -> void:
+		clear(list)
+		var bans: Dictionary = SaveSystem.settings_banned_users
+		for id in m.host.out:
+			var left := ceili((int(m.host.out[id][0]) - Time.get_ticks_msec()) / 60000.0)
+			list.add_child(Ui.row([Ui.wide(Ui.text(str(m.host.out[id][1]), 13, null, true)), Ui.text("back in %d min" % left, 12, "muted"), button("Let them in", func():
+				m.host.out.erase(id)
+				fill())]))
+		for id in bans:
+			list.add_child(Ui.row([Ui.wide(Ui.text(str(bans[id]), 13, null, true)), Ui.text(str(id), 12, "muted"), button("Unban", func():
+				m.host.unban(id)
+				w.toast("They can join again.")
+				fill())]))
+		if bans.is_empty() and m.host.out.is_empty():
+			list.add_child(Ui.para("Nobody is banned."))
+
+
+class HostLogPage extends AdminPage:
+	const KINDS := [["all", "Everything"], ["kill", "Kills"], ["tk", "Team kills"], ["chat", "Chat"], ["join", "Joins"], ["admin", "What you did"]]
+	var kind := "all"
+	var strip: HFlowContainer
+	var list: VBoxContainer
+	var shown := ""
+
+	func build() -> void:
+		strip = HFlowContainer.new()
+		add_child(strip)
+		var p := Ui.panel("Newest first", self, true)
+		list = VBoxContainer.new()
+		list.add_theme_constant_override("separation", 1)
+		p.add_child(Ui.scroll(list))
+		pick("all")
+
+	func pick(k: String) -> void:
+		kind = k
+		clear(strip)
+		for x in KINDS:
+			strip.add_child(button(x[1], pick.bind(x[0]), "main" if x[0] == k else ""))
+		shown = ""
+		tick()
+
+	func _process(d: float) -> void:
+		wait -= d
+		if wait <= 0.0:
+			wait = 1.0
+			tick()
+
+	func tick() -> void:
+		var quiet: bool = m.host.playing()
+		var now := "%s %d %s" % [kind, m.host.log.size(), quiet]
+		if now == shown:
+			return
+		shown = now
+		clear(list)
+		if quiet and kind in ["all", "kill", "tk"]:
+			list.add_child(Ui.para("Kills are hidden while you're alive in the round."))
+		var all: Array = m.host.log.filter(func(e): return (kind == "all" or e.k == kind) and not (quiet and e.k in ["kill", "tk"]))
+		all.reverse()
+		if all.is_empty():
+			list.add_child(Ui.para("Nothing yet."))
+		for e in all.slice(0, 120):
+			list.add_child(LogPage.line(m, e))

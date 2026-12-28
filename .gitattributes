@@ -1,0 +1,3 @@
+# Kept byte for byte: version.json holds their fingerprints.
+*.gd -text
+version.json -text

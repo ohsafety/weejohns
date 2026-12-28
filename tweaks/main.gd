@@ -1,16 +1,17 @@
 extends Node
 # Wee Johns Tweaks: a test mod. Field of view, crosshair, performance and an easier team
-# screen, on any server. F8 opens it. Nothing here is sent to anyone or changes the match.
+# screen, on any server. F10 opens it. Nothing here is sent to anyone or changes the match.
 
-const VERSION := "0.1.1"
+const VERSION := "0.4.0"
 const PREFS := "user://wj_tweaks.cfg"
 const DEFAULTS := {
 	"fov": 85.0, "steady": false,
 	"cross": 0, "cross_colour": Color("7dff8c"), "cross_size": 8.0, "cross_thick": 2.0, "cross_gap": 4.0, "cross_dot": 2.0, "cross_turn": 0.0,
 	"cross_line": 1.0, "cross_spread": true,
 	"scale": 1.0, "upscale": 0, "lod": 1.0, "sun": true, "sun_far": 1.0, "sun_atlas": 0, "lamps": 0, "ssao": true, "glow": true,
-	"casings": true, "marks": 128, "fps_cap": 0, "idle_fps": 0,
-	"click_through": true, "fit_names": true, "dark": false}
+	"casings": true, "blood": true, "marks": 128, "fps_cap": 0, "idle_fps": 0,
+	"keep_up": true, "log_slow": true, "seen10": false,
+	"updates": true, "auto_update": false, "click_through": true, "fit_names": true, "dark": false}
 
 var prefs := ConfigFile.new()
 var layer: CanvasLayer = null
@@ -18,7 +19,10 @@ var win: Win = null
 var view: View
 var speed: Speed
 var teams: Teams
+var watch: Watch
+var tip: Control = null
 var cursor: Cursor
+var updates: Updates = null
 
 
 func _init() -> void:
@@ -30,6 +34,7 @@ func _ready() -> void:
 		queue_free()
 		return
 	Engine.set_meta("wjtweaks_loaded", true)
+	Engine.set_meta("wjtweaks_node", self)
 	if prefs.load(PREFS) != OK:
 		# These settings used to live in the main mod, so start from what was set there.
 		var old := ConfigFile.new()
@@ -44,9 +49,18 @@ func _ready() -> void:
 	cursor = Cursor.new()
 	cursor.shut = close
 	add_child(cursor)
-	for part in [view, speed, teams]:
+	watch = Watch.new()
+	for part in [view, speed, teams, watch]:
 		part.m = self
 		add_child(part)
+	updates = Updates.new()
+	updates.key = "tweaks"
+	updates.folder = "WeeJohnsTweaks"
+	updates.title = "Wee Johns Tweaks"
+	updates.version = VERSION
+	updates.get_opt = of
+	updates.set_opt = put
+	add_child(updates)
 	print("[WeeJohnsTweaks] v%s Ready" % VERSION)
 
 
@@ -88,6 +102,8 @@ func _process(_delta: float) -> void:
 		layer.layer = 1061       # above the game's screen filter
 		add_child(layer)
 		layer.add_child(view.sheet)
+		if not of("seen10"):
+			_show_tip()
 
 
 func _input(event: InputEvent) -> void:
@@ -99,7 +115,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F8:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F10:
 		toggle()
 
 
@@ -111,11 +127,32 @@ func toggle() -> void:
 		win.m = self
 		layer.add_child(win)
 	win.visible = not win.visible
+	if win.visible and not of("seen10"):
+		put("seen10", true)
+	if tip != null:
+		tip.queue_free()
+		tip = null
 	if win.visible:
 		win.go(win.page)
 		cursor.opening(win)
 	else:
 		get_viewport().gui_release_focus()
+
+
+# Until F10 has been opened once, so nobody wonders where the settings are.
+func _show_tip() -> void:
+	tip = PanelContainer.new()
+	tip.theme = Ui.make_theme()
+	tip.add_theme_stylebox_override("panel", Ui.box(["ffffff", 0.0, "ffffe1", 0.4, "f7f3c8", 1.0], Color("7a7a66"), 7, 12, 8))
+	var go := Button.new()
+	go.text = "Open"
+	go.focus_mode = Control.FOCUS_NONE
+	go.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	Ui.dress(go, "main")
+	go.pressed.connect(toggle)
+	tip.add_child(Ui.row([Ui.pic("logo", 26), Ui.stack([Ui.text("Wee Johns Tweaks is on", 13, Color("0a3a96"), true), Ui.text("F10: field of view, crosshair, performance", 12, Color("1a1a1a"))], 1), go], 10))
+	tip.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE, 14)
+	layer.add_child(tip)
 
 
 func close() -> void:
@@ -524,6 +561,9 @@ class Ui:
 			s = s.left(-3)
 		return ("-" if n < 0 else "") + s + out
 
+	static func span_short(seconds: float) -> String:
+		return "%d:%02d" % [int(seconds / 60.0), int(seconds) % 60]
+
 	static func span(seconds: int) -> String:
 		if seconds < 3600:
 			return "%dm" % (seconds / 60)
@@ -655,6 +695,458 @@ class Cursor extends Node:
 			p.avatar.free_mouse_override = false
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
+
+# =============================================================================
+# Dropdowns and colours
+# =============================================================================
+
+# Godot's own open as windows on layer 1024, which is underneath these menus. These open on
+# the same layer as the menu they belong to.
+class Pop extends Button:
+	var over: Control = null
+	var sheet: PanelContainer = null
+
+	func _init() -> void:
+		focus_mode = Control.FOCUS_NONE
+		pressed.connect(func(): shut_pop() if over != null else open_pop())
+
+	func fill(_into: PanelContainer) -> void:
+		pass
+
+	func open_pop() -> void:
+		var layer := get_canvas_layer_node()
+		if layer == null:
+			return
+		over = Control.new()
+		over.theme = Ui.make_theme()
+		over.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		over.gui_input.connect(func(e):
+			if e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+				shut_pop())
+		sheet = PanelContainer.new()
+		sheet.add_theme_stylebox_override("panel", Ui.box(Ui.col("field"), Ui.col("fline"), 3, 4, 4))
+		over.add_child(sheet)
+		fill(sheet)
+		layer.add_child(over)
+		_place()
+
+	func shut_pop() -> void:
+		if over != null:
+			over.queue_free()
+			over = null
+
+	func is_open() -> bool:
+		return over != null
+
+	func _place() -> void:
+		var at := get_global_rect()
+		var room := over.get_viewport_rect().size
+		sheet.reset_size()
+		var big := sheet.size
+		var y := at.end.y + 2.0
+		if y + big.y > room.y - 6.0:
+			y = at.position.y - big.y - 2.0
+		sheet.position = Vector2(clampf(at.position.x, 6.0, maxf(room.x - big.x - 6.0, 6.0)), clampf(y, 6.0, maxf(room.y - big.y - 6.0, 6.0)))
+
+	func _process(_d: float) -> void:
+		if over == null:
+			return
+		if not is_visible_in_tree():
+			shut_pop()
+		else:
+			_place()      # the menu can be scrolled or dragged underneath
+
+	func _exit_tree() -> void:
+		shut_pop()
+
+
+# Used the way an OptionButton is.
+class Drop extends Pop:
+	signal item_selected(index: int)
+	var items: Array = []         # [text, metadata]
+	var selected := -1
+	var item_count: int:
+		get: return items.size()
+
+	func _ready() -> void:
+		alignment = HORIZONTAL_ALIGNMENT_LEFT
+		icon = Ui.glyph("down", 12, Ui.col("grptxt"))
+		icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		clip_text = true
+
+	func add_item(t: String) -> void:
+		items.append([t, null])
+		if selected < 0:
+			select(0)
+
+	func clear() -> void:
+		items.clear()
+		select(-1)
+
+	func select(i: int) -> void:
+		selected = i
+		text = str(items[i][0]) if i >= 0 and i < items.size() else ""
+
+	func get_item_text(i: int) -> String:
+		return str(items[i][0]) if i >= 0 and i < items.size() else ""
+
+	func set_item_metadata(i: int, v) -> void:
+		items[i][1] = v
+
+	func get_item_metadata(i: int):
+		return items[i][1]
+
+	func fill(into: PanelContainer) -> void:
+		var list := VBoxContainer.new()
+		list.add_theme_constant_override("separation", 0)
+		list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		for i in items.size():
+			var b := Button.new()
+			b.text = str(items[i][0])
+			b.focus_mode = Control.FOCUS_NONE
+			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			b.custom_minimum_size.y = 26
+			var on := i == selected
+			for s in ["normal", "hover", "pressed"]:
+				b.add_theme_stylebox_override(s, Ui.box(Ui.col("sel") if on or s != "normal" else Color.TRANSPARENT, Color.TRANSPARENT, 2, 8, 2))
+			b.add_theme_color_override("font_color", Color.WHITE if on else Ui.col("text"))
+			b.add_theme_color_override("font_hover_color", Color.WHITE)
+			b.add_theme_color_override("font_pressed_color", Color.WHITE)
+			b.pressed.connect(func():
+				select(i)
+				shut_pop()
+				item_selected.emit(i))
+			list.add_child(b)
+		var sc := ScrollContainer.new()
+		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		sc.custom_minimum_size = Vector2(maxf(size.x - 8.0, list.get_combined_minimum_size().x + 14.0), minf(items.size() * 26.0, 312.0))
+		sc.add_child(list)
+		into.add_child(sc)
+
+
+# Used the way a ColorPickerButton is.
+class Swatch extends Pop:
+	signal color_changed(c: Color)
+	var color := Color.WHITE:
+		set(v):
+			color = v
+			queue_redraw()
+	var edit_alpha := true
+
+	func _draw() -> void:
+		var r := Rect2(Vector2.ZERO, size).grow(-5.0)
+		draw_rect(r, Color("9a9a9a"))
+		for x in ceili(r.size.x / 6.0):
+			for y in ceili(r.size.y / 6.0):
+				if (x + y) % 2 == 0:
+					draw_rect(Rect2(r.position + Vector2(x, y) * 6.0, Vector2(6, 6)).intersection(r), Color("d8d8d8"))
+		draw_rect(r, color)
+		draw_rect(r, Color(0, 0, 0, 0.6), false, 1.0)
+
+	func fill(into: PanelContainer) -> void:
+		var p := ColorPicker.new()
+		p.picker_shape = ColorPicker.SHAPE_HSV_RECTANGLE
+		p.edit_alpha = edit_alpha
+		# These parts open windows of their own, which would be hidden.
+		p.sampler_visible = false
+		p.color_modes_visible = false
+		p.presets_visible = false
+		p.can_add_swatches = false
+		p.color = color
+		p.color_changed.connect(func(c):
+			color = c
+			color_changed.emit(c))
+		into.add_child(p)
+
+
+# =============================================================================
+# Updates
+# =============================================================================
+
+# Looks once per launch whether there's a newer version on GitHub, and can swap it in. A
+# download is only used if it matches the fingerprint published with it, says it's the version
+# it should be, and compiles in this copy of the game. The new one starts with the next launch.
+class Updates extends Node:
+	signal changed
+	const RAW := "https://raw.githubusercontent.com/ohsafety/weejohns/main/"
+	const PAGE := "https://github.com/ohsafety/weejohns#install"
+	const GROUP := "wj_update_cards"
+	var base := RAW
+	var key := ""                 # its entry in version.json
+	var folder := ""              # what the mod's folder is called
+	var title := ""
+	var version := ""
+	var get_opt: Callable         # of "updates" and "auto_update"
+	var set_opt: Callable
+	var state := "idle"           # idle, checking, current, available, working, done, failed
+	var latest := {}
+	var problem := ""
+	var later := false
+	var card: PanelContainer = null
+	var root := OS.get_executable_path().get_base_dir()
+
+	func _ready() -> void:
+		if bool(get_opt.call("updates")):
+			await get_tree().create_timer(2.0, true, false, true).timeout
+			check()
+
+	static func newer(a: String, b: String) -> bool:
+		var x := a.split(".")
+		var y := b.split(".")
+		for i in maxi(x.size(), y.size()):
+			var p := int(x[i]) if i < x.size() else 0
+			var q := int(y[i]) if i < y.size() else 0
+			if p != q:
+				return p > q
+		return false
+
+	func _set_state(to: String, why := "") -> void:
+		state = to
+		problem = why
+		_card()
+		changed.emit()
+
+	# Calls back with the bytes, or null.
+	func _fetch(path: String, most: int, back: Callable) -> void:
+		var http := HTTPRequest.new()
+		http.timeout = 30.0
+		http.body_size_limit = most
+		add_child(http)
+		http.request_completed.connect(func(result: int, code: int, _h, body: PackedByteArray):
+			http.queue_free()
+			back.call(body if result == HTTPRequest.RESULT_SUCCESS and code == 200 else null))
+		if http.request(base + path) != OK:
+			http.queue_free()
+			back.call(null)
+
+	func check() -> void:
+		if state in ["checking", "working", "done"]:
+			return
+		_set_state("checking")
+		_fetch("version.json", 65536, func(body):
+			var all = JSON.parse_string(body.get_string_from_utf8()) if body != null else null
+			var mine = all.get(key) if all is Dictionary else null
+			if not (mine is Dictionary and str(mine.get("version", "")).replace(".", "").is_valid_int() and str(mine.get("sha256", "")).length() == 64):
+				_set_state("failed", "Couldn't reach GitHub to check.")
+				return
+			latest = mine
+			if not newer(str(mine.version), version):
+				_set_state("current")
+				return
+			_set_state("available")
+			if bool(get_opt.call("auto_update")):
+				install())
+
+	func install() -> void:
+		if state in ["working", "done"] or latest.is_empty():
+			return
+		_set_state("working")
+		_fetch(str(latest.get("file", "")), 8388608, func(body):
+			if body == null:
+				_set_state("failed", "The download didn't work. Try again in a moment.")
+				return
+			var text_of: String = body.get_string_from_utf8()
+			var ctx := HashingContext.new()
+			ctx.start(HashingContext.HASH_SHA256)
+			ctx.update(body)
+			if ctx.finish().hex_encode() != str(latest.sha256):
+				_set_state("failed", "The download doesn't match what was published, so it wasn't used. If it's brand new, try again in ten minutes.")
+				return
+			if not text_of.contains('VERSION := "%s"' % latest.version):
+				_set_state("failed", "The download isn't version %s, so it wasn't used." % latest.version)
+				return
+			var trial := GDScript.new()
+			trial.source_code = text_of
+			if trial.reload() != OK:
+				_set_state("failed", "Version %s doesn't work with this version of the game, so you're keeping yours." % latest.version)
+				return
+			var done := _put(body)
+			if done == 0:
+				_set_state("failed", "Couldn't replace the mod's files. Get it from the download page instead.")
+			else:
+				print("[%s] Updated to %s, %d copies" % [folder, latest.version, done])
+				_set_state("done"))
+
+	# Every copy there is, as any of them could be the one that loads next time: next to the
+	# game (the installer), in the mods folder (ULM), or in a zip in there.
+	func _put(body: PackedByteArray) -> int:
+		var done := 0
+		for dir in [root.path_join(folder), root.path_join("mods").path_join(folder)]:
+			if FileAccess.file_exists(dir.path_join("main.gd")):
+				var ok := _write(dir.path_join("main.gd"), body)
+				if ok:
+					_write(dir.path_join("mod.json"), _about(FileAccess.get_file_as_string(dir.path_join("mod.json")) if FileAccess.file_exists(dir.path_join("mod.json")) else ""))
+				else:
+					return 0
+				done += 1
+		var mods := root.path_join("mods")
+		if DirAccess.dir_exists_absolute(mods):
+			for f in DirAccess.get_files_at(mods):
+				if f.get_extension().to_lower() == "zip" and _in_zip(mods.path_join(f), body):
+					done += 1
+		return done
+
+	# mod.json with the new version. Whether it's switched on stays as it was.
+	func _about(now: String) -> PackedByteArray:
+		var d = JSON.parse_string(now) if now != "" else null
+		if not d is Dictionary:
+			d = {"name": title, "enabled": true}
+		d["version"] = str(latest.version)
+		return JSON.stringify(d).to_utf8_buffer()
+
+	# Written beside the old file first, so a crash halfway can't leave half a mod.
+	func _write(path: String, body: PackedByteArray) -> bool:
+		var f := FileAccess.open(path + ".new", FileAccess.WRITE)
+		if f == null:
+			return false
+		f.store_buffer(body)
+		f.close()
+		if FileAccess.get_file_as_bytes(path + ".new") != body:
+			DirAccess.remove_absolute(path + ".new")
+			return false
+		if DirAccess.rename_absolute(path + ".new", path) != OK:
+			DirAccess.remove_absolute(path + ".new")
+			return false
+		return true
+
+	func _in_zip(path: String, body: PackedByteArray) -> bool:
+		var zip := ZIPReader.new()
+		if zip.open(path) != OK:
+			return false
+		var names := zip.get_files()
+		if not names.has(folder + "/main.gd"):
+			zip.close()
+			return false
+		var fresh := ZIPPacker.new()
+		var temp := OS.get_user_data_dir().path_join("wj_update_%s.zip" % key)
+		if fresh.open(temp) != OK:
+			zip.close()
+			return false
+		for n in names:
+			if n.ends_with("/"):
+				continue
+			var data := zip.read_file(n)
+			if n == folder + "/main.gd":
+				data = body
+			elif n == folder + "/mod.json":
+				data = _about(data.get_string_from_utf8())
+			fresh.start_file(n)
+			fresh.write_file(data)
+			fresh.close_file()
+		fresh.close()
+		zip.close()
+		var whole := FileAccess.get_file_as_bytes(temp)
+		DirAccess.remove_absolute(temp)
+		return not whole.is_empty() and _write(path, whole)
+
+	# --- On the main menu ---
+
+	func _process(_d: float) -> void:
+		if card == null:
+			return
+		var menu = Globals.main.main_menu if Globals.main != null else null
+		card.visible = Network.lobby_id == 0 and menu != null and is_instance_valid(menu) and menu.is_visible_in_tree() \
+				and not get_tree().get_nodes_in_group("wj_menus").any(func(o): return is_instance_valid(o) and o.visible)
+		var y := 14.0
+		for c in get_tree().get_nodes_in_group(GROUP):
+			if c == card:
+				break
+			if c.visible:
+				y += c.size.y + 8.0
+		card.position = Vector2(card.get_viewport_rect().size.x - card.size.x - 14.0, y)
+
+	func _card() -> void:
+		if card != null:
+			card.get_parent().queue_free()
+			card = null
+		var silent := state == "failed" and latest.is_empty()       # just no internet
+		if later or silent or not state in ["available", "working", "done", "failed"]:
+			return
+		var layer := CanvasLayer.new()
+		layer.layer = 1062
+		add_child(layer)
+		card = PanelContainer.new()
+		card.theme = Ui.make_theme()
+		card.add_theme_stylebox_override("panel", Ui.box(["ffffff", 0.0, "ffffe1", 0.4, "f7f3c8", 1.0], Color("7a7a66"), 7, 14, 10))
+		card.custom_minimum_size.x = 380
+		card.add_to_group(GROUP)
+		layer.add_child(card)
+		var all := Ui.stack([], 7)
+		card.add_child(all)
+		var dark := Color("1a1a1a")
+		var line := func(t: String) -> void:
+			var l := Ui.para(t, "text")
+			l.add_theme_color_override("font_color", dark)
+			if l.label_settings != null:
+				l.label_settings = l.label_settings.duplicate()
+				l.label_settings.font_color = dark
+			all.add_child(l)
+		var heads := {"available": "%s %s is out" % [title, latest.get("version", "")], "working": "Updating %s..." % title, "done": "%s is updated" % title, "failed": "%s didn't update" % title}
+		all.add_child(Ui.row([Ui.pic("logo", 24), Ui.text(heads[state], 15, Color("0a3a96"), true)], 9))
+		match state:
+			"available":
+				line.call("You have %s." % version)
+				for n in (latest.get("notes", []) as Array).slice(0, 4):
+					line.call("- " + str(n).left(140))
+				all.add_child(Ui.row([_push("Update now", install, "go"), _push("Later", func():
+					later = true
+					_card()), Ui.gap()]))
+				var keep := CheckBox.new()
+				keep.text = "Always update by itself from now on"
+				keep.focus_mode = Control.FOCUS_NONE
+				for c in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
+					keep.add_theme_color_override(c, dark)
+				keep.button_pressed = bool(get_opt.call("auto_update"))
+				keep.toggled.connect(func(v): set_opt.call("auto_update", v))
+				all.add_child(keep)
+			"done":
+				line.call("Version %s is in place. Restart the game to start using it." % latest.version)
+				all.add_child(Ui.row([_push("Got it", func():
+					later = true
+					_card(), "main"), Ui.gap()]))
+			"failed":
+				line.call(problem)
+				all.add_child(Ui.row([_push("Try again", func():
+					state = "available"
+					install(), "main"), _push("Download page", func(): OS.shell_open(PAGE)), _push("Later", func():
+					later = true
+					_card()), Ui.gap()]))
+
+	func _push(t: String, what: Callable, kind := "") -> Button:
+		var b := Button.new()
+		b.text = t
+		b.focus_mode = Control.FOCUS_NONE
+		Ui.dress(b, kind)
+		b.pressed.connect(func(): what.call())
+		return b
+
+	# --- In the settings page ---
+
+	func rows(p: Page, into: Control) -> void:
+		var line := Ui.row([])
+		into.add_child(line)
+		var draw_it := func() -> void:
+			if not is_instance_valid(line):
+				return
+			for c in line.get_children():
+				c.queue_free()
+			var words: String = {"idle": "Version %s." % version, "checking": "Version %s. Checking..." % version, "current": "Version %s, the newest there is." % version,
+				"available": "Version %s. %s is out." % [version, latest.get("version", "")], "working": "Downloading %s..." % latest.get("version", ""),
+				"done": "%s is in place. Restart the game to start using it." % latest.get("version", ""), "failed": "Version %s. %s" % [version, problem]}[state]
+			line.add_child(Ui.wide(Ui.para(words, "text")))
+			if state in ["available", "failed"] and not latest.is_empty():
+				line.add_child(p.button("Update now", func():
+					state = "available"
+					install(), "go"))
+			elif state in ["idle", "current", "failed"]:
+				line.add_child(p.button("Check now", check))
+		draw_it.call()
+		changed.connect(draw_it)
+		line.tree_exiting.connect(func():
+			if changed.is_connected(draw_it):
+				changed.disconnect(draw_it))
+		into.add_child(p.check("Look for updates when the game starts", bool(get_opt.call("updates")), func(v): set_opt.call("updates", v), "Asks GitHub which version is the newest. Nothing about you is sent."))
+		into.add_child(p.check("Install them by itself", bool(get_opt.call("auto_update")), func(v): set_opt.call("auto_update", v), "Downloads and swaps in the new version. It starts the next time you open the game."))
 
 # =============================================================================
 # Field of view and crosshair
@@ -849,6 +1341,7 @@ class Speed extends Node:
 
 	func _apply() -> void:
 		_cap()
+		_blood()
 		_marks()
 		var plain := true
 		for k in ["scale", "upscale", "lod", "sun", "sun_far", "sun_atlas", "lamps", "ssao", "glow"]:
@@ -893,6 +1386,45 @@ class Speed extends Node:
 			node.settled = true
 			node.visible = false
 
+	# --- Blood ---
+
+	const BLOODY := ["blood_splatter", "blood_drip", "bullet_impact_body", "impact_body_intense", "severed_limb_explosion"]
+	var _bled := false            # some is hidden
+	var _from = null              # the game's effects, once we're listening to them
+
+	# Pictures only: the sounds in the same effects still play.
+	func _blood() -> void:
+		var from = Globals.main.world.get("effect_spawner") if Globals.main.world != null else null
+		if from != null and from != _from and from.has_signal("effect_spawned"):
+			_from = from
+			from.effect_spawned.connect(_on_effect)
+		var on: bool = m.of("blood")
+		if on and not _bled or from == null:
+			return
+		_bled = not on
+		for id in from.persistant_effects:
+			if BLOODY.has(id):
+				for e in from.persistant_effects[id]:
+					if is_instance_valid(e) and e.process_mode != Node.PROCESS_MODE_DISABLED:
+						_dress(e, on)
+		for h in Globals.get_all_humans():
+			if is_instance_valid(h):
+				for p in h.find_children("severed_limb_bleed_particles", "GPUParticles3D", true, false):
+					p.layers = 1 if on else 0
+
+	func _on_effect(e) -> void:
+		if (_bled or not m.of("blood")) and is_instance_valid(e) and BLOODY.has(e.id):
+			_bled = true
+			_dress(e, m.of("blood"))
+
+	# The game uses these again, so the parts are switched both ways.
+	func _dress(e, on: bool) -> void:
+		for part in e.get_children():
+			if part is GPUParticles3D or part is Decal:
+				part.visible = on
+				if part is GPUParticles3D and not on:
+					part.emitting = false
+
 	# Bullet holes and blood stay all round, up to 128 of each kind. This hides the oldest.
 	func _marks() -> void:
 		var keep := int(m.of("marks"))
@@ -911,6 +1443,120 @@ class Speed extends Node:
 				if is_instance_valid(all[i]) and all[i].visible:
 					all[i].visible = false
 					_hidden.append(all[i])
+
+
+# The game runs its physics 60 times a second whatever happens. When one step takes too long
+# it runs more of them in the next frame to catch up, up to 8, which makes that frame longer
+# still: in a big fight 40 fps falls to 10. Two things stop that:
+#   - never more than 3 steps in one frame. Below 20 fps your own movement slows a little.
+#   - 30 steps a second instead of 60 while you're dead or watching.
+# The rate is never touched while you're alive: at 45, a held rifle wobbles by 10 degrees and
+# jumps go higher. Never when hosting either, since everyone's game depends on the host's.
+# The same thing also writes down what was slow, to user://wj_slow.txt on this PC only.
+class Watch extends Node:
+	const FILE := "user://wj_slow.txt"
+	var m
+	var ours := false              # we have changed the step settings
+	var state := ""
+	var _slow := 0.0
+	var _well := 0.0
+	var _low := false              # stepping at 30
+	var _frames := 0
+	var _t := 0.0
+	var _sum := {}
+	var _last_steps := 0
+	var _quiet := 0.0
+	var _lines := 0
+
+	func _ready() -> void:
+		process_priority = -1000
+
+	func in_game() -> bool:
+		return Globals.main != null and Network.lobby_id != 0 and Globals.get_level() != null
+
+	func alive() -> bool:
+		var p = m.me()
+		return p != null and p.avatar is Human and p.avatar.alive
+
+	func _process(delta: float) -> void:
+		_guard()
+		_t += delta
+		_frames += 1
+		for k in [["frame", Performance.TIME_PROCESS], ["step", Performance.TIME_PHYSICS_PROCESS]]:
+			_sum[k[0]] = float(_sum.get(k[0], 0.0)) + Performance.get_monitor(k[1]) * 1000.0
+		_sum["worst"] = maxf(float(_sum.get("worst", 0.0)), delta * 1000.0)
+		if _t < 1.0:
+			return
+		var fps := _frames / _t
+		var steps := Engine.get_physics_frames() - _last_steps
+		_last_steps = Engine.get_physics_frames()
+		var step: float = _sum["step"] / _frames
+		var load_part := step * steps / _t / 1000.0        # share of each second spent on physics
+		if in_game():
+			_decide(fps, load_part)
+			_quiet -= _t
+			if fps < 45.0 and _quiet <= 0.0 and m.of("log_slow") and get_window().has_focus():
+				_quiet = 15.0
+				_note(fps, step, steps / _t)
+		_sum = {}
+		_frames = 0
+		_t = 0.0
+
+	func _decide(fps: float, load_part: float) -> void:
+		if fps < 50.0 and load_part > 0.25:
+			_slow += _t
+			_well = 0.0
+		elif fps > 70.0 and load_part < 0.2:
+			_well += _t
+			_slow = 0.0
+		if _slow >= 2.0:
+			_low = true
+		elif _well >= 6.0:
+			_low = false
+
+	func _guard() -> void:
+		var want: bool = m.of("keep_up") and in_game() and not Network.is_host
+		if not want and not ours:
+			return
+		ours = want
+		var half := want and _low and not alive()
+		var rate := 30 if half else 60
+		if Engine.physics_ticks_per_second != rate:
+			Engine.physics_ticks_per_second = rate
+		Engine.max_physics_steps_per_frame = 3 if want else 8
+
+	# One line with everything that could be the reason.
+	func _note(fps: float, step: float, rate: float) -> void:
+		if _lines >= 400:
+			return
+		_lines += 1
+		var view := get_viewport().get_viewport_rid()
+		RenderingServer.viewport_set_measure_render_time(view, true)
+		var level = Globals.get_level()
+		var bodies: Array = Globals.get_all_humans()
+		var things: Array = Globals.get_all_objects()
+		var fx = Globals.main.world.get("effect_spawner")
+		var d := {
+			"time": Time.get_datetime_string_from_system(), "fps": snappedf(fps, 0.1), "worst_ms": roundi(_sum["worst"]),
+			"scripts_ms": snappedf(_sum["frame"] / _frames, 0.1), "step_ms": snappedf(step, 0.01), "steps_per_s": roundi(rate),
+			"draw_cpu_ms": snappedf(RenderingServer.viewport_get_measured_render_time_cpu(view) + RenderingServer.get_frame_setup_time_cpu(), 0.01),
+			"draw_gpu_ms": snappedf(RenderingServer.viewport_get_measured_render_time_gpu(view), 0.01),
+			"draw_calls": int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)), "tris": int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
+			"nodes": int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)), "orphans": int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)), "memory_mb": int(Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0), "video_mb": int(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0),
+			"active_bodies": int(Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS)), "pairs": int(Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS)),
+			"players": Network.lobby_members.size(), "bodies": bodies.size(), "dead": bodies.filter(func(h): return not h.alive).size(), "items": things.size(), "effects": fx.get_child_count() if fx != null else 0,
+			"retry": Network.try_again_buffer.size(), "alive": alive(), "graphics": SaveSystem.settings_graphics, "screen": str(get_window().size), "sharpness": m.of("scale"),
+			"map": str(level.level_reference.name) if level.level_reference != null else "", "mode": Steam.getLobbyData(Network.lobby_id, "mode_name"), "keep_up": ours, "version": VERSION}
+		var fresh := not FileAccess.file_exists(FILE)
+		var f := FileAccess.open(FILE, FileAccess.WRITE if fresh else FileAccess.READ_WRITE)
+		if f == null:
+			return
+		if f.get_length() > 600000:
+			f.close()
+			f = FileAccess.open(FILE, FileAccess.WRITE)
+		f.seek_end()
+		f.store_line(JSON.stringify(d))
+		f.close()
 
 
 # =============================================================================
@@ -1016,6 +1662,14 @@ class Page extends VBoxContainer:
 		b.mouse_exited.connect(func(): w.hint(""))
 		return b
 
+	# Text at the bottom of the window while the mouse is on something. A tooltip would open
+	# underneath the menu.
+	func hinted(c: Control, t: String) -> void:
+		if not c.has_meta("hint"):
+			c.mouse_entered.connect(func(): w.hint(str(c.get_meta("hint"))))
+			c.mouse_exited.connect(func(): w.hint(""))
+		c.set_meta("hint", t)
+
 	func field(placeholder: String, width := 0, value := "") -> LineEdit:
 		var f := LineEdit.new()
 		f.placeholder_text = placeholder
@@ -1026,9 +1680,8 @@ class Page extends VBoxContainer:
 			f.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		return f
 
-	func choice(options: Array, picked: int, changed: Callable, width := 0) -> OptionButton:
-		var o := OptionButton.new()
-		o.focus_mode = Control.FOCUS_NONE
+	func choice(options: Array, picked: int, changed: Callable, width := 0) -> Drop:
+		var o := Drop.new()
 		for x in options:
 			o.add_item(str(x))
 		if picked >= 0 and picked < options.size():
@@ -1093,7 +1746,7 @@ class NavButton extends Button:
 
 
 # =============================================================================
-# The window (F8)
+# The window (F10)
 # =============================================================================
 
 class Win extends Control:
@@ -1141,7 +1794,7 @@ class Win extends Control:
 		var strip := HBoxContainer.new()
 		strip.add_theme_constant_override("separation", 4)
 		var under := PanelContainer.new()
-		under.add_theme_stylebox_override("panel", Ui.box(Ui.P["side"], Color.TRANSPARENT, 0, 8, 6))
+		under.add_theme_stylebox_override("panel", Ui.box(Ui.col("body"), Ui.col("line"), 0, 8, 6))
 		under.add_child(strip)
 		all.add_child(under)
 		for id in PAGES:
@@ -1176,7 +1829,7 @@ class Win extends Control:
 		m.close()
 
 	func hint(t: String) -> void:
-		status.text = t if t != "" else "F8 opens and closes this. F9 hides a stuck cursor. Drag the title bar to see the game behind it. Changes are live."
+		status.text = t if t != "" else "F10 opens and closes this. F9 hides a stuck cursor. Drag the title bar to see the game behind it. Changes are live."
 
 	func go(id: String) -> void:
 		page = id
@@ -1206,10 +1859,13 @@ class ViewPage extends Page:
 		l.add_child(check("Dark theme", m.of("dark"), func(v):
 			m.put("dark", v)
 			m.restyle.call_deferred()))
+		var u := Ui.panel("Updates", self)
+		m.updates.rows(self, u)
 
 
 class CrossPage extends Page:
 	const PRESETS := {"Green cross": "WJ-3-6-2-4-1-0-1-1-7dff8cff", "White dot": "WJ-1-6-2-4-2-0-1-0-ffffffff", "Cyan T": "WJ-5-8-2-3-2-0-1-1-4fe3ffff", "Red X": "WJ-2-7-2-4-2-45-1-1-ff5050ff", "Ring": "WJ-6-10-2-4-2-0-1-1-ffe14fff"}
+	var shape: Drop
 
 	func build() -> void:
 		var c := Ui.panel("Crosshair", self, true)
@@ -1221,18 +1877,18 @@ class CrossPage extends Page:
 		c.add_child(Ui.tall(two))
 		var left := Ui.wide(VBoxContainer.new(), 1.7)
 		two.add_child(left)
-		var paint := ColorPickerButton.new()
+		var paint := Swatch.new()
 		paint.color = m.of("cross_colour")
 		paint.custom_minimum_size = Vector2(70, 26)
-		paint.focus_mode = Control.FOCUS_NONE
-		paint.color_changed.connect(func(v): m.put("cross_colour", v))
-		left.add_child(Ui.row([_label("Shape"), choice(["Game default", "Dot", "Cross", "Cross with dot", "Circle", "T shape", "Circle with dot", "None"], int(m.of("cross")), func(i): m.put("cross", i), 160)]))
+		paint.color_changed.connect(func(v): style("cross_colour", v))
+		shape = choice(["Game default", "Dot", "Cross", "Cross with dot", "Circle", "T shape", "Circle with dot", "None"], int(m.of("cross")), func(i): m.put("cross", i), 160)
+		left.add_child(Ui.row([_label("Shape"), shape]))
 		left.add_child(Ui.row([_label("Colour and opacity"), paint]))
 		var px := func(v): return "%d px" % int(v)
 		for x in [["Length or radius", 1, 24, "cross_size"], ["Thickness", 1, 6, "cross_thick"], ["Gap", 0, 16, "cross_gap"], ["Dot size", 1, 6, "cross_dot"], ["Outline", 0, 3, "cross_line"]]:
-			left.add_child(slider(x[0], x[1], x[2], 1, m.of(x[3]), px, func(v): m.put(x[3], float(v))))
-		left.add_child(slider("Turn", 0, 45, 5, m.of("cross_turn"), func(v): return "%d°" % int(v), func(v): m.put("cross_turn", float(v)), "45° makes the cross an X."))
-		left.add_child(check("Open up with weapon spread", m.of("cross_spread"), func(v): m.put("cross_spread", v), "The gap grows with your accuracy, as the game's crosshair does."))
+			left.add_child(slider(x[0], x[1], x[2], 1, m.of(x[3]), px, func(v): style(x[3], float(v))))
+		left.add_child(slider("Turn", 0, 45, 5, m.of("cross_turn"), func(v): return "%d°" % int(v), func(v): style("cross_turn", float(v)), "45° makes the cross an X."))
+		left.add_child(check("Open up with weapon spread", m.of("cross_spread"), func(v): style("cross_spread", v), "The gap grows with your accuracy, as the game's crosshair does."))
 		var shown := Preview.new()
 		shown.t = m.view
 		two.add_child(Ui.wide(shown))
@@ -1251,6 +1907,14 @@ class CrossPage extends Page:
 				w.hint("That isn't a crosshair code. They start with WJ-.")), button("Copy mine", func():
 			DisplayServer.clipboard_set(m.view.code())
 			w.hint("Copied: " + m.view.code()))]))
+
+	# Changing how it looks does nothing to the game's own crosshair, or to none at all, so that
+	# also picks a shape to change.
+	func style(key: String, value) -> void:
+		if int(m.of("cross")) in [0, 7]:
+			m.put("cross", 2)
+			shape.select(2)
+		m.put(key, value)
 
 	func _label(t: String) -> Label:
 		var l := Ui.text(t)
@@ -1282,7 +1946,7 @@ class SpeedPage extends Page:
 		"Game default": ["Leaves everything as the game set it.", {}],
 		"Balanced": ["Hard to notice in play.", {"lod": 3.0, "sun_atlas": 2, "ssao": false, "marks": 60, "idle_fps": 30}],
 		"Fast": ["Shorter shadows, no casings, slightly softer picture.", {"scale": 0.85, "lod": 5.0, "sun_far": 0.5, "sun_atlas": 1, "lamps": 2, "ssao": false, "glow": false, "casings": false, "marks": 30, "idle_fps": 20}],
-		"Fastest": ["No shadows and a softer picture.", {"scale": 0.65, "lod": 8.0, "sun": false, "lamps": 1, "ssao": false, "glow": false, "casings": false, "marks": 10, "idle_fps": 15}]}
+		"Fastest": ["No shadows or blood, and a softer picture.", {"scale": 0.65, "lod": 8.0, "sun": false, "lamps": 1, "ssao": false, "glow": false, "casings": false, "blood": false, "marks": 10, "idle_fps": 15}]}
 
 	func build() -> void:
 		var graph := Graph.new()
@@ -1292,7 +1956,7 @@ class SpeedPage extends Page:
 		for n in SETS:
 			strip.add_child(Ui.wide(button(n, func():
 				var all := {}
-				for k in ["scale", "upscale", "lod", "sun", "sun_far", "sun_atlas", "lamps", "ssao", "glow", "casings", "marks", "idle_fps"]:
+				for k in ["scale", "upscale", "lod", "sun", "sun_far", "sun_atlas", "lamps", "ssao", "glow", "casings", "blood", "marks", "idle_fps"]:
 					all[k] = SETS[n][1].get(k, DEFAULTS[k])
 				m.put_all(all)
 				w.go("speed"), "", SETS[n][0])))
@@ -1303,6 +1967,9 @@ class SpeedPage extends Page:
 		var sc := Ui.scroll(inside)
 		sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		add_child(sc)
+		var big := Ui.panel("Big lobbies", inside)
+		big.add_child(check("Stop the frame rate collapsing in big fights", m.of("keep_up"), func(v): m.put("keep_up", v), "When the game falls behind, it piles up extra work and gets slower still. This limits that. Below 20 fps you move a little slower instead. Off while you host."))
+		big.add_child(check("Write down what's slow", m.of("log_slow"), func(v): m.put("log_slow", v), "Below 45 fps, adds a line to wj_slow.txt in the game's data folder. It stays on this PC."))
 		var pct := func(v): return "%d%%" % roundi(v * 100)
 		var a := Ui.panel("Graphics card", inside)
 		a.add_child(slider("3D sharpness", 0.5, 1.0, 0.05, m.of("scale"), pct, func(v): m.put("scale", float(v)), "Draws the world at a lower resolution. Menus and text stay sharp. The biggest gain on a weak graphics card."))
@@ -1316,6 +1983,7 @@ class SpeedPage extends Page:
 		var b := Ui.panel("Detail and clutter", inside)
 		b.add_child(slider("Simplify distant things", 1, 10, 0.5, m.of("lod"), func(v): return "Off" if v <= 1.0 else "%sx" % str(v), func(v): m.put("lod", float(v)), "Uses simpler shapes sooner. Helps most on big maps."))
 		b.add_child(check("Bullet casings", m.of("casings"), func(v): m.put("casings", v), "Each casing on the floor is simulated and drawn."))
+		b.add_child(check("Blood", m.of("blood"), func(v): m.put("blood", v), "Splatter on walls and floors, spray from hits, and bleeding wounds. You still hear hits, and your own screen still reddens when you're hurt."))
 		b.add_child(slider("Bullet holes and blood", 0, 128, 4, m.of("marks"), func(v): return "Default" if v >= 128 else str(int(v)), func(v): m.put("marks", int(v)), "How many of each kind stay visible. The oldest are hidden first."))
 		var c := Ui.panel("Frame rate limits", inside)
 		c.add_child(slider("While playing", 0, 240, 10, m.of("fps_cap"), func(v): return "Off" if v < 30 else "%d fps" % int(v), func(v): m.put("fps_cap", 0 if v < 30 else int(v)), "A limit just under what you usually get feels smoother than one that jumps around."))

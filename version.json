@@ -1,0 +1,23 @@
+{
+  "pack": {
+    "version": "2.6.0",
+    "file": "main.gd",
+    "sha256": "0dd4850befbd3ba92ba929e3ff81800f5105460d6ed15250526b049026c5d469",
+    "notes": [
+      "F7 has a full set of tools for lobbies you host yourself: rounds, maps, bans, log and more",
+      "Pings for teammates (N), and a ready button between rounds (F5)",
+      "Dropdowns and colour pickers in the menus work again",
+      "The mod tells you about new versions and can update itself"
+    ]
+  },
+  "tweaks": {
+    "version": "0.4.0",
+    "file": "tweaks/main.gd",
+    "sha256": "4b7f4454571de0259a14ab047611e1a34e3600a272c44a0b0a1ae5b052ee129a",
+    "notes": [
+      "Opens with F10 now, as ULM uses F8",
+      "Blood can be turned off",
+      "The crosshair's dropdown, colours and preview work"
+    ]
+  }
+}

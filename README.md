@@ -10,14 +10,39 @@ played. If the server is full, it waits for a slot and joins for you.
 Press **F6** for levels and rewards, name colours and titles, nine games to play between
 rounds, challenges against other players, the leaderboard and one-click reports.
 
-**In lobbies you host:** press **F7** to move, launch, freeze or kick players, and more.
+You can also ping a spot for teammates who have the mod (**N** or the first mouse thumb button,
+twice for danger), press **F5** between rounds to start sooner, and see a helmet on an armoured VIP.
+
+**On any server:** a list of who's speaking, for voices you can hear.
+
+**In lobbies you host:** press **F7**. Nobody else needs the mod.
+
+- Load any map and mode, start, skip or extend rounds, or let the lobby run itself.
+- Kick, kick for a while, ban, warn, and remove people after too many team kills.
+- Move players, mix or swap the teams, bring someone back into the round.
+- Set the lobby's name, size, password and who can join, and give out any item.
+- Read back a log of what happened. Kills stay hidden while you're alive in the round.
 
 **F9** closes every menu and hides the cursor, if it ever gets stuck.
 
-It only changes what you see, and players without it aren't affected. It makes no network
-requests of its own and runs no other programs. Links open in your browser only when you
-press them. Settings are kept in `user://wjsp_prefs.cfg`. The whole mod is one readable
+Players without it aren't affected. It runs no other programs, and links open in your browser
+only when you press them. Settings are kept in `user://wjsp_prefs.cfg`. The whole mod is one readable
 GDScript file (`main.gd`).
+
+---
+
+## Updates
+
+From version 2.6 the mod checks for a new version when the game starts, and shows a notice on the
+main menu. Press **Update now** and it swaps the new one in for the next time you play, whether you
+used the installer or ULM. Tick **Always update by itself** if you'd rather not be asked. Both are
+switches under **F6 → Menu settings**.
+
+It reads [`version.json`](version.json) from this repo and sends nothing about you. A download is
+only used if it matches the SHA-256 fingerprint listed there and compiles in your copy of the game.
+
+**On an older version?** Update once by hand: download the installer again and run `install.bat`
+(it replaces the copy you have and keeps your settings), or put the new zip in your `mods` folder.
 
 ---
 
@@ -61,7 +86,8 @@ Full walkthrough is in `READ ME FIRST.txt` next to those files.
 ### Method 3 — ULM mod loader (if you already use it)
 
 Download **[`WeeJohnsServerPack.zip`](WeeJohnsServerPack.zip)** and drop it into your
-Standard Procedures **`mods`** folder. ULM loads it automatically.
+Standard Procedures **`mods`** folder. ULM loads it automatically. The installer from Method 1
+also works: it notices ULM, puts the mod in the `mods` folder and clears out older copies.
 
 > Don't combine methods — if you have ULM, use Method 3 only. Running the Method 1/2
 > loader *and* ULM for the same pack at once can double-load it.
@@ -71,7 +97,7 @@ Standard Procedures **`mods`** folder. ULM loads it automatically.
 ## Wee Johns Tweaks (test version)
 
 A separate, optional mod that works on any server, with or without the pack above. Press
-**F8** for field of view, crosshair styles and performance settings. It also makes joining a
+**F10** for field of view, crosshair styles and performance settings. It also makes joining a
 team easier in big lobbies: clicking a name joins that team, and right-clicking it opens
 that player's options.
 
