@@ -3,6 +3,9 @@
 A free client mod for **Standard Procedures**, made for the **[24/7] Wee John's Procedures**
 server, with tools for lobbies you host yourself.
 
+**On the main menu:** a **Join Wee Johns** button that shows how many are on and what's being
+played. If the server is full, it waits for a slot and joins for you.
+
 **On Wee Johns:** +25% XP, 800 coins the first time you join with it and a free daily spin.
 Press **F6** for levels and rewards, name colours and titles, nine games to play between
 rounds, challenges against other players, the leaderboard and one-click reports.
@@ -29,8 +32,8 @@ Pick **one** method. If you get stuck on step with a "config file", skip straigh
 2. Double-click **`install.bat`**.
 3. Windows SmartScreen may show *"Windows protected your PC"* — that's normal for an
    unsigned script. Click **More info → Run anyway**.
-4. It finds the game and sets everything up. Launch Standard Procedures, join a
-   server, and press **F6** (menu) or **F7** (admin).
+4. It finds the game and sets everything up. Launch Standard Procedures, press **Join
+   Wee Johns** on the main menu, then **F6** for your menu.
 
 Remove it any time with **`uninstall.bat`**.
 

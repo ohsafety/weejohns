@@ -5,7 +5,7 @@ extends Node
 # F7 opens the admin tools, for admins on Wee Johns or for whoever hosts a lobby.
 # Players without the mod aren't affected by any of it.
 
-const VERSION := "2.1.2"
+const VERSION := "2.2.0"
 const ACCENT := "ffb347"
 const GOLD := "ffd700"
 const REFRESH := 1.0
@@ -106,6 +106,7 @@ var layer: CanvasLayer = null
 var win: Win = null
 var pop: Popups = null
 var cursor: Cursor = null
+var joiner: JoinButton = null
 var feed_box: VBoxContainer = null
 var queue_box: PanelContainer = null
 var queue_text: Label = null
@@ -177,6 +178,11 @@ func _process(delta: float) -> void:
 		return
 	if layer == null:
 		_build_layer()
+	if joiner == null and is_instance_valid(Globals.main.main_menu) and Globals.main.main_menu.is_node_ready():
+		joiner = JoinButton.new()
+		joiner.m = self
+		joiner.theme = Ui.make_theme()
+		Globals.main.main_menu.add_child(joiner)
 	if capturing > 0.0:
 		capturing -= delta
 	if preview_until > 0.0:
@@ -560,11 +566,8 @@ func _handle_queue(rest: String) -> void:
 
 
 # =============================================================================
-# Names, titles, chat and the join button
+# Names, titles and chat
 # =============================================================================
-
-var _wj_joining := false
-var _wj_join_btn: Button = null
 
 
 func _spec_parts(spec: String) -> Dictionary:
@@ -783,8 +786,6 @@ func _vip_for(id: int) -> bool:
 func _on_node_added(n: Node) -> void:
 	if n is PlayerBadge:
 		badges.append(n)
-	elif n is MainMenu:
-		_inject_join_button.call_deferred(n)
 	elif "target_human" in n and "all_securtiy_camera_badges" in n:
 		_wj_wrap_spectator_row.call_deferred(n)
 	elif "scenario_list" in n and "kit_list" in n:
@@ -905,95 +906,6 @@ func _wj_wrap_spectator_row(nav) -> void:
 		arrows[1].visible = overflow and scroll.scroll_horizontal < int(bar.max_value - bar.page) - 1
 	scroll.get_h_scroll_bar().changed.connect(update_arrows)
 	scroll.get_h_scroll_bar().value_changed.connect(func(_v: float) -> void: update_arrows.call())
-
-
-func _inject_join_button(menu) -> void:
-	if not is_instance_valid(menu):
-		return
-	if menu.has_meta("wj_join_btn"):
-		return
-	menu.set_meta("wj_join_btn", true)
-	var btn := Button.new()
-	btn.name = "WJJoinButton"
-	btn.text = "  \u25B6  JOIN WEE JOHNS  "
-	btn.focus_mode = Control.FOCUS_NONE
-	btn.add_theme_font_size_override("font_size", 17)
-	btn.add_theme_color_override("font_color", Color("eaffea"))
-	btn.add_theme_color_override("font_hover_color", Color("ffffff"))
-	btn.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	btn.offset_left = -130
-	btn.offset_right = 130
-	btn.offset_top = -96
-	btn.offset_bottom = -54
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color("1f7a3f")
-	sb.set_corner_radius_all(8)
-	sb.set_border_width_all(2)
-	sb.border_color = Color("3fd36b")
-	sb.content_margin_left = 14
-	sb.content_margin_right = 14
-	sb.content_margin_top = 8
-	sb.content_margin_bottom = 8
-	btn.add_theme_stylebox_override("normal", sb)
-	var sbh: StyleBoxFlat = sb.duplicate()
-	sbh.bg_color = Color("2a9a52")
-	btn.add_theme_stylebox_override("hover", sbh)
-	var sbp: StyleBoxFlat = sb.duplicate()
-	sbp.bg_color = Color("18632f")
-	btn.add_theme_stylebox_override("pressed", sbp)
-	btn.pressed.connect(_wj_quick_join)
-	menu.add_child(btn)
-	_wj_join_btn = btn
-
-
-func _wj_set_join_text(txt: String, reset_after: float) -> void:
-	if not is_instance_valid(_wj_join_btn):
-		return
-	_wj_join_btn.text = txt
-	if reset_after > 0.0:
-		await get_tree().create_timer(reset_after).timeout
-		if is_instance_valid(_wj_join_btn):
-			_wj_join_btn.text = "  \u25B6  JOIN WEE JOHNS  "
-
-
-func _wj_quick_join() -> void:
-	if Network.lobby_id != 0:
-		_wj_set_join_text("Already connected", 3.0)
-		return
-	if _wj_joining:
-		return
-	_wj_joining = true
-	if not Steam.lobby_match_list.is_connected(_wj_on_lobby_list):
-		Steam.lobby_match_list.connect(_wj_on_lobby_list)
-	_wj_set_join_text("Searching\u2026", 0.0)
-	Steam.addRequestLobbyListStringFilter("wjserver", "1", Steam.LOBBY_COMPARISON_EQUAL)
-	Steam.addRequestLobbyListDistanceFilter(Steam.LOBBY_DISTANCE_FILTER_WORLDWIDE)
-	Steam.requestLobbyList()
-	await get_tree().create_timer(6.0).timeout
-	if _wj_joining:
-		_wj_joining = false
-		if Steam.lobby_match_list.is_connected(_wj_on_lobby_list):
-			Steam.lobby_match_list.disconnect(_wj_on_lobby_list)
-		_wj_set_join_text("No server found \u2014 retry", 4.0)
-
-
-func _wj_on_lobby_list(lobbies: Array) -> void:
-	if not _wj_joining:
-		return
-	_wj_joining = false
-	if Steam.lobby_match_list.is_connected(_wj_on_lobby_list):
-		Steam.lobby_match_list.disconnect(_wj_on_lobby_list)
-	var target := 0
-	for l in lobbies:
-		var lid := int(l)
-		if Steam.getLobbyData(lid, "wjserver") == "1":
-			target = lid
-			break
-	if target == 0:
-		_wj_set_join_text("Server offline \u2014 try later", 4.0)
-		return
-	_wj_set_join_text("Joining\u2026", 0.0)
-	Network.join_lobby(target)
 
 
 func _style_badges() -> void:
@@ -1808,6 +1720,171 @@ class Cursor extends Node:
 		if p.avatar is Human:
 			p.avatar.free_mouse_override = false
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+# =============================================================================
+# Join Wee Johns, on the main menu
+# =============================================================================
+
+# Finds the server through Steam's own lobby search, the same one as the game's Join page.
+class JoinButton extends Button:
+	# The account that always hosts it: steamcommunity.com/id/servermanwoweeeee
+	const HOST := "76561199046443969"
+	const LOOK_EVERY := 30.0
+	var m
+	var lobby := 0             # the server's lobby, when it's there
+	var full := false
+	var waiting := false       # join as soon as there's room
+	var _asked := false
+	var _join_after := false
+	var _next := 0.0
+	var _give_up := 0.0
+	var _shown := false
+	var _head: Label
+	var _line: Label
+
+	func _ready() -> void:
+		focus_mode = Control.FOCUS_NONE
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		anchor_left = 0.5
+		anchor_right = 0.5
+		anchor_top = 1.0
+		anchor_bottom = 1.0
+		offset_left = -165
+		offset_right = 165
+		offset_top = -78
+		offset_bottom = -22
+		for s in [["normal", "4aa93f", "2c7d25"], ["hover", "5cc14f", "359330"], ["pressed", "2c7d25", "236a1d"]]:
+			add_theme_stylebox_override(s[0], Ui.box([s[1], 0.0, s[2], 1.0], Color(1, 1, 1, 0.55), 7, 10, 6))
+		_head = Ui.text("Join Wee Johns", 18, Color.WHITE, true)
+		_line = Ui.text("Looking for the server...", 12, Color(1, 1, 1, 0.92))
+		var both := Ui.stack([_head, _line], 0)
+		both.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var inside := Ui.row([Ui.pic("logo", 34), both], 12)
+		inside.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 10)
+		inside.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		for c in inside.find_children("*", "Control", true, false):
+			c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(inside)
+		pressed.connect(go)
+		Steam.lobby_match_list.connect(_on_list)
+		Steam.lobby_data_update.connect(func(_ok, id, _who): _on_data(int(id)))
+
+	func on_main_page() -> bool:
+		var menu = Globals.main.main_menu
+		return Network.lobby_id == 0 and menu.is_visible_in_tree() and menu.MenuTabContainer.current_tab == 0
+
+	func _process(delta: float) -> void:
+		var here := on_main_page()
+		visible = here
+		if Network.lobby_id != 0:
+			waiting = false
+			_join_after = false
+			_shown = false
+			return
+		if here and not _shown:
+			_next = 0.0
+		_shown = here
+		_next -= delta
+		# Only while the main page is showing: a search also refreshes the game's Join page.
+		if _next <= 0.0 and here:
+			look()
+		if _asked:
+			_give_up -= delta
+			if _give_up <= 0.0:
+				_asked = false
+				_missing()
+
+	func look() -> void:
+		_next = 6.0 if waiting else LOOK_EVERY
+		if not Steam.loggedOn():
+			say("Steam is offline")
+			return
+		_asked = true
+		_give_up = 8.0
+		Steam.addRequestLobbyListStringFilter("wjserver", "1", 0)
+		Steam.addRequestLobbyListDistanceFilter(Steam.LOBBY_DISTANCE_FILTER_WORLDWIDE)
+		Steam.requestLobbyList()
+
+	# Servers before 1.82 don't say who hosts them, so those are let through. One that names
+	# someone else is not the server.
+	func is_ours(id: int) -> bool:
+		return Steam.getLobbyData(id, "wjserver") == "1" and Steam.getLobbyData(id, "wj_host") in ["", HOST]
+
+	func _on_list(lobbies: Array) -> void:
+		var best := 0
+		for l in lobbies:
+			var id := int(l)
+			if is_ours(id) and (best == 0 or Steam.getLobbyData(id, "wj_host") == HOST):
+				best = id
+		if best != 0:
+			_found(best)
+		elif _asked:
+			# Steam leaves full lobbies out of a search, so ask about the last one we saw.
+			var last := int(m.pref("server_lobby", 0))
+			if last != 0:
+				_give_up = 4.0
+				Steam.requestLobbyData(last)
+			else:
+				_asked = false
+				_missing()
+
+	func _on_data(id: int) -> void:
+		if _asked and id == int(m.pref("server_lobby", 0)) and is_ours(id):
+			_found(id)
+
+	func _found(id: int) -> void:
+		_asked = false
+		lobby = id
+		if int(m.pref("server_lobby", 0)) != id:
+			m.set_pref("server_lobby", id)
+		var on: int = Steam.getNumLobbyMembers(id)
+		var most: int = Steam.getLobbyMemberLimit(id)
+		full = most > 0 and on >= most
+		if full:
+			say("Full, %d of %d. You'll join when there's room" % [on, most] if waiting else "Full, %d of %d. Click to wait for a slot" % [on, most])
+			if _join_after:
+				_join_after = false
+				waiting = true
+				_next = 6.0
+				say("Full, %d of %d. You'll join when there's room" % [on, most])
+			return
+		var mode := str(Steam.getLobbyData(id, "mode_name")).capitalize().replace("Vip", "VIP")
+		var map := str(Steam.getLobbyData(id, "level_name"))
+		say("%d of %d playing%s" % [on, most, "  ·  %s on %s" % [mode, map] if mode != "" and not "_" in map and map != "" else ""])
+		if waiting or _join_after:
+			waiting = false
+			_join_after = false
+			_join()
+
+	func _missing() -> void:
+		lobby = 0
+		full = false
+		_join_after = false
+		say("Still looking. Click to stop" if waiting else "Can't find it right now. Click to look again")
+
+	func say(t: String) -> void:
+		_line.text = t
+		_head.text = "Waiting for a slot" if waiting else "Join Wee Johns"
+
+	func _join() -> void:
+		say("Joining...")
+		_next = 5.0       # if it doesn't work out, the line goes back to normal
+		Network.join_lobby(lobby)
+
+	func go() -> void:
+		if Network.lobby_id != 0:
+			return
+		if waiting:
+			waiting = false
+			_next = 0.0
+			say("Stopped waiting")
+		elif lobby != 0 and not full:
+			_join()
+		else:
+			_join_after = true
+			say("Looking for the server...")
+			look()
 
 
 # =============================================================================
@@ -3954,9 +4031,10 @@ class HomePage extends Page:
 		var p := Ui.panel("Join Wee Johns", self)
 		p.add_child(Ui.text("A 24/7 server with levels, coins and custom rounds", 18, null, true))
 		p.add_child(Ui.para("On Wee Johns this menu also has your level and rewards, name colours and titles, nine games to play between rounds, challenges against other players, the leaderboard and one-click reports. Playing with this mod earns extra XP and a coin bonus.", "text"))
-		p.add_child(Ui.row([button("Find the server", func():
-			w.toast("Looking for the server...")
-			m._wj_quick_join(), "go", "Searches Steam and joins if it's up.") if Network.lobby_id == 0 else Ui.para("Leave this lobby first, then join from the main menu.")]))
+		p.add_child(Ui.row([button("Join now", func():
+			m.close_menu()
+			if m.joiner != null:
+				m.joiner.go(), "go", "The same as the button on the main menu.") if Network.lobby_id == 0 else Ui.para("Leave this lobby first, then join from the main menu.")]))
 		var t := Ui.panel("Works everywhere", self)
 		for x in [["gear", "Menu settings", "Sound, theme and pop-ups."]]:
 			t.add_child(Ui.row([Ui.wide(Ui.stack([Ui.text(x[1], 13, null, true), Ui.para(x[2])], 0)), button("Open", func(): w.go(x[0]))]))
