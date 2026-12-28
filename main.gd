@@ -1,229 +1,18 @@
 extends Node
-# Wee Johns Server Pack - optional client-side companion mod for Wee Johns servers.
+# Wee Johns Server Pack: optional client mod for Wee Johns servers.
 #
-# Adds an on-screen panel (button top-right, or F6), coloured &
-# animated names/titles, in-world nametag colours with a title/role line, and
-# prettified chat. The panel only shows while you're in a lobby/match. Players
-# without this mod are unaffected.
+# F6 opens the menu: level, colours and titles, games, leaderboard, players and reports.
+# F7 opens the admin tools, for admins on Wee Johns or for whoever hosts a lobby.
+# Players without the mod aren't affected by any of it.
 
+const VERSION := "2.1.2"
 const ACCENT := "ffb347"
 const GOLD := "ffd700"
-const MUTED := "9aa0aa"
-
-# Windows XP (Luna Blue) menu palette. In-world bits keep ACCENT/GOLD.
-# Menu palette - switchable between the light "XP" theme and a dark theme.
-# These are vars (not consts) so _apply_theme() can repaint the menu; every
-# Color(XP_*) reads the current value when the UI is (re)built.
-var XP_TITLE := "0A54CC"       # title bar / strong accent
-var XP_SEL := "2F6BD8"         # selected tab / focus
-var XP_BODY := "ECE9D8"        # window body (silver/beige)
-var XP_FIELD := "FFFFFF"       # fields / tiles
-var XP_BTN := "ECE9D8"         # button face
-var XP_BTN_HOVER := "FBFBF4"   # button hover
-var XP_BTN_PRESS := "D7D3C2"   # button pressed face
-var XP_BTN_DISABLED := "E3E0D2" # button disabled face
-var XP_BORDER := "7F9DB9"      # field border (XP blue-gray)
-var XP_BTN_BORDER := "8E8F8E"  # button border (gray)
-var XP_TEXT := "1A1A1A"        # body text
-var XP_MUTED := "5B5B50"       # muted body text
-var XP_RED := "C75050"         # close button
-var dark_mode := false         # false = light XP theme, true = dark theme
 const REFRESH := 1.0
-const RAINBOW_SPEED := 0.25   # full spectrum ~4s
-const CYCLE_SPEED := 0.6      # ~1.7s per colour step
+const RAINBOW_SPEED := 0.25   # full spectrum in 4 seconds
+const CYCLE_SPEED := 0.6
+const REPO := "https://github.com/ohsafety/weejohns"
 
-const COLORS := ["red", "orange", "yellow", "lime", "green", "teal", "cyan",
-	"blue", "indigo", "purple", "pink", "magenta", "white", "silver", "gold", "brown"]
-const COLOR_HEX := {
-	"red": "f44336", "orange": "ff9800", "yellow": "ffeb3b", "lime": "cddc39",
-	"green": "4caf50", "teal": "009688", "cyan": "00bcd4", "blue": "2196f3",
-	"indigo": "5c6bc0", "purple": "ab47bc", "pink": "ec407a", "magenta": "e040fb",
-	"white": "ffffff", "silver": "c0c0c0", "gold": "ffd700", "brown": "a1887f"}
-# Animated colours offered in the shop (must match the host's ANIM_COLORS keys).
-const ANIM := ["rainbow", "fire", "toxic", "police", "ice", "candy", "ghostly"]
-const TITLES := ["rookie", "veteran", "legend", "boss", "clown", "ghost", "king", "sweat", "og", "menace"]
-
-var cosmetics := {}
-var name_to_id := {}
-# Live chat lines whose sender has an animated colour - re-tinted every frame
-# so rainbow/cycle/strobe names actually move in chat (BBCode is otherwise
-# baked once at line creation and would sit frozen on a single colour).
-var _anim_lines: Array = []
-var badges: Array = []
-var hooked_vbox = null
-var since_refresh := 0.0
-var alive := 0.0
-var announced := false
-
-# UI
-var ui_layer: CanvasLayer = null
-var menu_root: Control = null
-var panel: PanelContainer = null
-var content: VBoxContainer = null
-var output_box: VBoxContainer = null
-var output: RichTextLabel = null
-var amount_field: LineEdit = null
-var announce_field: LineEdit = null
-var pl_title: LineEdit = null
-var pl_mins: SpinBox = null
-var pl_reason: LineEdit = null
-var map_opt: OptionButton = null
-var mode_opt: OptionButton = null
-var stats_view: VBoxContainer = null
-var settings_controls := {}
-var settings_loading := false
-
-# Named settings shown as real controls in the Admin panel (no CLI).
-const SETTINGS_SCHEMA := [
-	{"label": "End-of-round scoreboard", "sec": "scoreboard", "key": "enabled", "type": "bool"},
-	{"label": "Scoreboard top N", "sec": "scoreboard", "key": "top", "type": "num", "min": 1, "max": 10, "step": 1},
-	{"label": "Help reminder (seconds, 0=off)", "sec": "announce", "key": "help_interval", "type": "num", "min": 0, "max": 3600, "step": 30},
-	{"label": "Install reminder (non-pack players)", "sec": "client", "key": "reminder", "type": "bool"},
-	{"label": "XP / levelling", "sec": "xp", "key": "enabled", "type": "bool"},
-	{"label": "Autopilot min players", "sec": "autopilot", "key": "min_players", "type": "num", "min": 1, "max": 16, "step": 1},
-	{"label": "Autopilot start delay (s)", "sec": "autopilot", "key": "start_delay", "type": "num", "min": 0, "max": 120, "step": 5},
-	{"label": "Autopilot rounds per map", "sec": "autopilot", "key": "max_rounds_per_map", "type": "num", "min": 1, "max": 30, "step": 1},
-	{"label": "Colour price", "sec": "shop", "key": "color_price", "type": "num", "min": 0, "max": 100000, "step": 100},
-	{"label": "Animated colour price", "sec": "shop", "key": "anim_color_price", "type": "num", "min": 0, "max": 100000, "step": 100},
-	{"label": "Title price", "sec": "shop", "key": "title_price", "type": "num", "min": 0, "max": 100000, "step": 100},
-]
-var tab_buttons := {}
-var tab_active_sb: StyleBoxFlat = null
-var current_tab := "Stats"
-var open := false
-var capturing := false
-var capture_until := 0.0
-
-var feed_box: VBoxContainer = null
-var shop_anim: Array = []      # colour-preview labels to animate while Shop is open
-var flagged_lobby := 0         # lobby we've told the host "this player has the pack"
-
-var _rx_rank := RegEx.new()
-var _rx_chat := RegEx.new()
-var _rx_kill := RegEx.new()
-var _rx_balance := RegEx.new()
-var _rx_flip := RegEx.new()
-var _rx_slots := RegEx.new()
-
-# Live coins (always shown in the title bar)
-var my_coins := -1
-var coins_label: Label = null
-var coins_poll := 0.0
-
-# Wallet UI
-var bet_spin: SpinBox = null
-var wallet_balance: Label = null
-var wallet_coin: Label = null
-var wallet_reels: Array = []
-var wallet_msg: RichTextLabel = null
-var wallet_anim_kind := ""        # "", "flip", "slots"
-var wallet_anim_t := 0.0
-var wallet_timeout := 0.0
-var wallet_pending := false       # waiting on the host's game reply
-var wallet_result := {}           # parsed outcome to settle the animation on
-
-# Shop self-preview (try before you buy, no coins spent)
-var preview_color := ""
-var preview_title := ""
-var preview_until := 0.0
-var shop_pv: Label = null
-var shop_pv_sub: Label = null
-
-# Colour carousel
-var owned_set := {}           # colour names the player owns (from WJD stats)
-var owned_titles_set := {}    # title names the player can equip (from WJD stats)
-var _inv_eq_color := ""        # inventory: equipped colour spec (optimistic)
-var _inv_eq_title := ""        # inventory: equipped title label (optimistic)
-var shop_sel := 0             # selected index into _all_colors()
-var my_color_speed := 1.0     # player's chosen name-colour animation speed
-var shop_speed_label: Label = null
-var shop_speed_slider = null
-var report_type_opt = null    # Report tab: Player vs Bug dropdown
-var report_player_opt = null  # Report tab: offending-player dropdown
-var report_player_row = null  # Report tab: player row (hidden for bug reports)
-var report_reason = null      # Report tab: details field
-var report_status: Label = null
-var my_stats := {}            # latest parsed WJD stats, for the Level tab
-var my_is_admin := false      # set from the direct stats whisper (reliable F7 gate)
-var level_view = null         # Level (battlepass) tab container
-var level_track_scroll: ScrollContainer = null   # horizontal reward strip
-var _level_scroll_to := 0.0   # where to auto-scroll the strip (current tier)
-# Reward track shown on the Level tab (mirrors the host's LEVEL_UNLOCKS labels).
-const LEVEL_TRACK := [
-	[2, "300 coins"], [3, "Lime name colour"], [5, "500 coins"], [7, "Cyan name colour"],
-	[10, "Title: ROOKIE"], [13, "800 coins"], [16, "Crimson name colour"], [20, "1,200 coins"],
-	[25, "Gold name colour"], [30, "Ember (animated)"], [35, "2,000 coins"], [40, "Title: VETERAN"],
-	[45, "Emerald name colour"], [50, "Rainbow (animated)"], [60, "3,500 coins"], [70, "Galaxy (animated)"],
-	[80, "Title: LEGEND"], [90, "6,000 coins"], [100, "Cosmic (animated)"],
-]
-# VIP++ custom colour/tag builder (Shop tab, shown only at tier 3 / admin)
-var custom_type_opt = null
-var custom_c1 = null
-var custom_c2 = null
-var custom_c3 = null
-var custom_c3_on = null
-var custom_glow = null
-var custom_fast = null
-var custom_outline_on = null
-var custom_outline_size = null
-var custom_outline_col = null
-var custom_tag_field = null
-var shop_big: Label = null    # big centre preview of the player's name
-var shop_info: Label = null
-var shop_action: Button = null
-var shop_strip: HBoxContainer = null
-var shop_swatches: Array = []
-# Titles carousel (own tab, mirrors the colour carousel)
-var title_sel := 0
-var title_big: Label = null
-var title_info: Label = null
-var title_action: Button = null
-var title_strip: HBoxContainer = null
-var title_chips: Array = []
-# name + kind ("buy" = buyable with coins, "vip" = VIP-exclusive). Mirrors host.
-const TITLE_SHOP := [
-	["rookie", "buy"], ["veteran", "buy"], ["legend", "buy"], ["boss", "buy"], ["clown", "buy"],
-	["ghost", "buy"], ["king", "buy"], ["sweat", "buy"], ["og", "buy"], ["menace", "buy"],
-	["vip", "vip"], ["elite", "vip"], ["patron", "vip"], ["icon", "vip"],
-]
-
-# Standalone admin window (separate from the F6 player menu, no theming)
-var admin_layer: CanvasLayer = null
-var admin_root: Control = null
-var admin_content: VBoxContainer = null
-var admin_out: RichTextLabel = null
-var admin_open := false
-var admin_section := "Server"
-var admin_sec_buttons := {}
-var capture_to_admin := false
-var a_map: OptionButton = null
-var a_mode: OptionButton = null
-var a_player: OptionButton = null
-var a_amount: SpinBox = null
-var a_mins: SpinBox = null
-var a_reason: LineEdit = null
-var a_title: LineEdit = null
-var a_cosmetic: LineEdit = null
-var a_announce: LineEdit = null
-var a_setsec: OptionButton = null
-var a_setkey: LineEdit = null
-var a_setval: LineEdit = null
-var a_unban: LineEdit = null
-const ADMIN_SECTIONS := ["Server", "Players", "Economy", "Moderation", "Settings"]
-const CFG_SECTIONS := ["general", "admin", "announce", "scoreboard", "autopilot", "shop",
-	"coins", "xp", "vip", "queue", "report", "discord", "daily", "vote", "lottery",
-	"crash", "race", "performance", "client"]
-
-# Queue banner (on-screen, shows even with the panel closed)
-var queue_banner: PanelContainer = null
-var queue_banner_label: Label = null
-var queue_hide_t := 0.0       # seconds left to show a transient "you're in" message
-var queue_last := 999.0       # seconds since the last queue update from the host
-var info_report_field: LineEdit = null
-
-const SLOT_SYMBOLS := ["7", "BAR", "BELL", "CHRY", "LMN"]
-
-# Colour shop, tiered cheap -> wild. Each [name, spec] must match the host's catalog.
 const COLOR_SHOP := [
 	["Flat", [
 		["red", "f44336"], ["orange", "ff9800"], ["yellow", "ffeb3b"], ["lime", "cddc39"],
@@ -270,6 +59,7 @@ const COLOR_SHOP := [
 		["starlight", "glow cycle:ffffff,fff59d,b3e5fc"],
 	]],
 ]
+
 const TITLE_DISPLAY := {
 	"rookie": "ROOKIE", "veteran": "VET", "legend": "LEGEND", "boss": "BOSS",
 	"clown": "CLOWN", "ghost": "GHOST", "king": "KING", "sweat": "SWEAT",
@@ -277,13 +67,63 @@ const TITLE_DISPLAY := {
 	"merryman": "MERRY MAN",
 }
 
+const LEVEL_TRACK := [
+	[2, "300 coins"], [3, "Lime name colour"], [5, "500 coins"], [7, "Cyan name colour"],
+	[10, "Title: ROOKIE"], [13, "800 coins"], [16, "Crimson name colour"], [20, "1,200 coins"],
+	[25, "Gold name colour"], [30, "Ember (animated)"], [35, "2,000 coins"], [40, "Title: VETERAN"],
+	[45, "Emerald name colour"], [50, "Rainbow (animated)"], [60, "3,500 coins"], [70, "Galaxy (animated)"],
+	[80, "Title: LEGEND"], [90, "6,000 coins"], [100, "Cosmic (animated)"],
+]
+
+var cosmetics := {}
+var name_to_id := {}
+var _anim_lines: Array = []
+var badges: Array = []
+var hooked_vbox = null
+var since_refresh := 0.0
+var flagged_lobby := 0        # lobby that's been told this player has the mod
+
+var _rx_rank := RegEx.new()
+var _rx_chat := RegEx.new()
+var _rx_kill := RegEx.new()
+
+var preview_color := ""
+var preview_title := ""
+var preview_until := 0.0
+var my_color_speed := 1.0
+
+var data := {}                # latest of each topic from the server: me, server, games...
+var hello_lobby := 0          # lobby the server has answered us in
+var hello_wait := 0.0
+var hello_tries := 0
+var old_server := false       # on Wee Johns, but the server mod is too old for the menus
+var me_wait := 0.0
+var capturing := 0.0          # seconds left of catching replies for the console
+var balance := -1             # coins as shown; games hold it back until they've finished
+var hold_balance := false
+
+var layer: CanvasLayer = null
+var win: Win = null
+var pop: Popups = null
+var cursor: Cursor = null
+var feed_box: VBoxContainer = null
+var queue_box: PanelContainer = null
+var queue_text: Label = null
+var queue_age := 999.0
+var tools: Tools = null
+var _players_audio: Array = []
+var _hum: AudioStreamPlayer = null
+var prefs := ConfigFile.new()
+var challenge := {}           # a challenge waiting for our answer
+var history: Array = []       # recent game results: [game, net]
+
 
 func _init() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 
 
 func _ready() -> void:
-	# Guard against being loaded twice (e.g. via both ULM and the minimal loader).
+	# Both the installer's loader and ULM may load this; the first one wins.
 	if Engine.has_meta("wjsp_loaded"):
 		queue_free()
 		return
@@ -291,103 +131,441 @@ func _ready() -> void:
 	_rx_rank.compile("^(\\d+)\\. (.+) - (.+)$")
 	_rx_chat.compile("^(.+?) : (.+)$")
 	_rx_kill.compile("^KILL  (.+?) > (.+?)  \\((\\d+-\\d+)\\)$")
-	_rx_balance.compile("balance (\\d+)")
-	_rx_flip.compile("Coin lands (heads|tails) - you (win|lose)")
-	_rx_slots.compile("\\[ (\\S+) \\| (\\S+) \\| (\\S+) \\]")
+	prefs.load("user://wjsp_prefs.cfg")
+	Ui.P = DARK if bool(pref("dark_mode", false)) else LIGHT
 	get_tree().node_added.connect(_on_node_added)
-	_load_prefs()
-	print("[WeeJohnsServerPack] v1.28.0 Ready")
+	tools = Tools.new()
+	tools.m = self
+	add_child(tools)
+	print("[WeeJohnsServerPack] v%s Ready" % VERSION)
+
+
+func pref(key: String, fallback):
+	return prefs.get_value("ui", key, fallback)
+
+
+func set_pref(key: String, value) -> void:
+	prefs.set_value("ui", key, value)
+	prefs.save("user://wjsp_prefs.cfg")
+
+
+func _input(event: InputEvent) -> void:
+	if not (event is InputEventKey and event.pressed and not event.echo):
+		return
+	if event.keycode == KEY_ESCAPE and menu_open():
+		if win.ask_box != null:
+			win.end_ask()
+		else:
+			close_menu()
+		get_viewport().set_input_as_handled()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
-	if not (is_instance_valid(ui_layer) and ui_layer.visible):
-		return
 	if event.keycode == KEY_F6:
-		_toggle_panel()
-	elif event.keycode == KEY_F7 and _am_admin():
-		_open_admin()
+		toggle_menu("player")
+	elif event.keycode == KEY_F7:
+		if on_wj() and am_admin() or hosting():
+			toggle_menu("admin" if on_wj() else "host")
+		elif on_wj():
+			popup("shield", "Admins only", "F6 is your menu.")
 
 
 func _process(delta: float) -> void:
 	if Globals.main == null:
 		return
-	_ensure_ui()
-	_apply_visibility()
-	# Dormant on anything that isn't a Wee Johns server: no commands, no chat
-	# hook, no cosmetics, no menu. (_apply_visibility has already hidden the UI.)
-	if not _is_wj_server():
-		return
-	if open:
-		_set_free_mouse(true)
-
-	alive += delta
-	if not announced and alive > 3.0:
-		announced = true
-		_tip("Wee Johns Server Pack ready - press F6 to open the control panel (F7 for admin)")
-	if capturing and Time.get_ticks_msec() / 1000.0 > capture_until:
-		capturing = false
-		capture_to_admin = false
-
-	# Keep the title-bar balance fresh (silent data-channel poll).
-	coins_poll -= delta
-	if coins_poll <= 0.0:
-		coins_poll = 8.0
-		if Network.lobby_id != 0:
-			_cmd_silent("!wjdata stats")
-
-	# Expire a shop preview back to the equipped look.
+	if layer == null:
+		_build_layer()
+	if capturing > 0.0:
+		capturing -= delta
 	if preview_until > 0.0:
 		preview_until -= delta
 		if preview_until <= 0.0:
 			preview_color = ""
 			preview_title = ""
-			if current_tab == "Colours":
-				_sync_shop_preview()
-
-	if wallet_anim_kind != "":
-		_tick_wallet(delta)
-
-	# Queue banner: hide the transient "you're in" message, and hide the banner
-	# entirely if the host stops sending queue updates (slot granted / queue off).
-	queue_last += delta
-	if is_instance_valid(queue_banner) and queue_banner.visible:
-		if queue_hide_t > 0.0:
-			queue_hide_t -= delta
-			if queue_hide_t <= 0.0:
-				queue_banner.visible = false
-		elif queue_last > 4.0:
-			queue_banner.visible = false
-
-	# Steam/JSON pulls stay at 1 Hz; colour application runs every frame so
-	# animated (rainbow/cycle) colours actually animate.
+	# Everything below only happens on a Wee Johns server. Anywhere else no command is sent,
+	# no name is coloured and no chat line is touched.
+	if not on_wj():
+		if hello_lobby != 0 or old_server or not data.is_empty():
+			hello_lobby = 0
+			old_server = false
+			hello_tries = 0
+			data = {}
+			balance = -1
+			challenge = {}
+			cosmetics = {}
+			if win != null:
+				win.reset()
+		queue_box.visible = false
+		return
+	_hook_chat()
+	if is_instance_valid(hooked_vbox):
+		_say_hello(delta)
+	queue_age += delta
+	if queue_box.visible and queue_age > 5.0:
+		queue_box.visible = false
 	since_refresh -= delta
 	if since_refresh <= 0.0:
 		since_refresh = REFRESH
-		# Flag ourselves in lobby member data so the host knows we have the pack
-		# (and won't nag us with the "install the pack" reminder).
-		if Network.lobby_id != 0 and flagged_lobby != Network.lobby_id and Steam.has_method("setLobbyMemberData"):
+		# Tells the server we have the mod, so it doesn't suggest installing it.
+		if flagged_lobby != Network.lobby_id and Steam.has_method("setLobbyMemberData"):
 			Steam.setLobbyMemberData(Network.lobby_id, "wjsp", "1")
 			flagged_lobby = Network.lobby_id
 		_pull_cosmetics()
 		_refresh_name_map()
-		_update_admin_tab()
 	_style_badges()
 	_style_nametags()
 	_tick_anim_lines()
-	if open and current_tab == "Colours":
-		_animate_shop()
-		if is_instance_valid(shop_big) and shop_big.has_meta("st_spec"):
-			_tint_label(shop_big, str(shop_big.get_meta("st_spec")))
-	_hook_chat()
 
 
-# --- Animated colour resolution ----------------------------------------------
-# A cosmetic colour spec is one of:
-#   "rrggbb"            static hex
-#   "rainbow"           full-spectrum hue cycle
-#   "cycle:aa,bb,cc"    smooth fade between a list of hexes
+# True on a Wee Johns server: its mod marks the lobby.
+func on_wj() -> bool:
+	return Network.lobby_id != 0 and Steam.getLobbyData(Network.lobby_id, "wjserver") == "1"
+
+
+# Hosting a lobby of your own, with somewhere for the tools to work.
+func hosting() -> bool:
+	return Network.lobby_id != 0 and Network.is_host and not on_wj()
+
+
+func am_admin() -> bool:
+	return bool(data.get("me", {}).get("admin", false)) or _role_for(Network.steam_id) == "Admin"
+
+
+# --- Talking to the server ---
+
+func _say_hello(delta: float) -> void:
+	if hello_lobby == Network.lobby_id:
+		# The server sends news as it happens; this only catches anything missed.
+		me_wait -= delta
+		if me_wait <= 0.0:
+			me_wait = 20.0 if win != null and win.visible else 90.0
+			wj("me")
+		return
+	hello_wait -= delta
+	if hello_wait > 0.0:
+		return
+	hello_wait = 4.0
+	if hello_tries >= 5:
+		old_server = true   # stop asking; an old server would show it as chat
+		return
+	if wj("hello 2"):
+		hello_tries += 1
+
+
+# Sends a command to the server only, so it never shows up as a chat message.
+func send(command: String) -> bool:
+	var me = Globals.get_player_by_id(Network.steam_id)
+	if me == null or me.comms_center == null or me.comms_center.current_comms_device == null:
+		return false
+	Network.send(1, me.comms_center.current_comms_device, "RPC_parse_text", [command], Network.CHANNEL.COMMUNICATION)
+	return true
+
+
+func wj(what: String) -> bool:
+	return send("!wj " + what)
+
+
+# An ordinary command whose replies are wanted: shown as a message, and in the console.
+func run(command: String) -> void:
+	capturing = 2.0
+	if win != null:
+		win.console("> " + command, "sel")
+	if not send(command):
+		reply("Couldn't send that. Try again in a moment.")
+
+
+func reply(line: String) -> void:
+	if win != null and win.visible:
+		win.console(line)
+		win.toast(line)
+
+
+func _on_data(topic: String, d: Dictionary) -> void:
+	match topic:
+		"me":
+			if hello_lobby != Network.lobby_id:
+				hello_lobby = Network.lobby_id
+				old_server = false
+				popup("logo", "Wee Johns pack is on", "F6 for your menu%s" % (", F7 for admin tools." if bool(d.get("admin", false)) else "."))
+			data["me"] = d
+			my_color_speed = float(d.get("speed", 1.0))
+			set_balance(int(d.get("coins", 0)))
+		"bal":
+			set_balance(int(d.bal))
+		"play":
+			if win != null and win.game != null and win.game.takes(d):
+				win.game.answer(d)
+			elif d.has("bal"):
+				set_balance(int(d.bal))
+			return
+		"crash", "race", "racedone":
+			var g: Dictionary = data.get("games", {})
+			if topic != "racedone":
+				g[topic] = d
+				data["games"] = g
+			if win != null and win.game != null and win.game.news(topic, d):
+				return
+			if topic == "racedone" and int(d.get("mine", 0)) > 0:
+				popup("games", "Horse %d won" % int(d.win), ("You won %s coins!" % Ui.commas(int(d.net))) if int(d.net) > 0 else "You had horse %d." % int(d.mine))
+			if d.has("bal"):
+				set_balance(int(d.bal))
+			return
+		"duelin":
+			challenge = d
+			challenge["at"] = Time.get_ticks_msec()
+			sound("balloon")
+			if win != null and win.visible:
+				win.show_challenge()
+			else:
+				popup("duel", "%s challenges you" % d["from"], "%s for %s coins. Press F6 to answer." % [DUELS.get(d.kind, ["A game"])[0], Ui.commas(int(d.bet))], 12.0)
+			return
+		"duel", "rps", "duelmsg":
+			if win != null and win.visible and win.duel_news(topic, d):
+				return
+			if topic == "duel":
+				set_balance(int(d.bal))
+				popup("duel", "You beat %s" % d.opp if int(d.net) > 0 else ("%s beat you" % d.opp if int(d.net) < 0 else "A draw with %s" % d.opp), "%s%s coins" % ["+" if int(d.net) > 0 else "", Ui.commas(int(d.net))])
+			elif topic == "rps":
+				popup("duel", "Rock, paper or scissors?", "Press F6 to choose against %s." % d.opp, 12.0)
+				challenge = {"rps": true, "opp": d.opp, "bet": d.bet, "at": Time.get_ticks_msec()}
+			elif str(d.get("t", "")) != "":
+				popup("duel", "Challenge", str(d.t))
+			return
+		"earned":
+			if bool(pref("popups", true)):
+				popup("coin", "Round over", "+%s coins   +%s XP" % [Ui.commas(int(d.coins)), Ui.commas(int(d.xp))])
+			set_balance(int(d.bal))
+			wj("me")
+			return
+		"levelup":
+			sound("win")
+			popup("level", "Level %d!" % int(d.lvl), "See what it unlocked under Level in F6.", 7.0)
+			wj("me")
+			return
+		"ach":
+			sound("win")
+			popup("top", "Achievement: %s" % d.name, "You can wear the title %s." % d.title, 7.0)
+			return
+		"loadout":
+			if bool(pref("popups", true)):
+				popup("shield", str(d.n).capitalize(), RARITY[int(d.t)][0], 5.0, Color(RARITY[int(d.t)][1]))
+			return
+		"reward":
+			sound("big")
+			popup("coin", "+%s coins" % Ui.commas(int(d.coins)), "For installing the mod. You also earn extra XP now.", 9.0)
+			wj("me")
+			return
+		_:
+			data[topic] = d
+	if win != null:
+		win.refresh(topic)
+
+
+func set_balance(n: int) -> void:
+	if not on_wj():
+		return
+	data["coins"] = n
+	if not hold_balance and n != balance:
+		balance = n
+		if win != null:
+			win.show_balance()
+
+
+# --- Windows, pop-ups and sound ---
+
+func _build_layer() -> void:
+	layer = CanvasLayer.new()
+	layer.layer = 1060       # above the game's screen filter, which would muddy the colours
+	add_child(layer)
+	feed_box = VBoxContainer.new()
+	feed_box.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	feed_box.offset_left = -330
+	feed_box.offset_right = -14
+	feed_box.offset_top = 56
+	feed_box.alignment = BoxContainer.ALIGNMENT_BEGIN
+	feed_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(feed_box)
+	queue_box = PanelContainer.new()
+	queue_box.theme = Ui.make_theme()
+	queue_box.add_theme_stylebox_override("panel", Ui.box(Ui.P["title"], Color("0847b5"), 6, 14, 7))
+	queue_text = Ui.text("", 14, Color.WHITE, true)
+	queue_box.add_child(queue_text)
+	queue_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	queue_box.offset_top = 12
+	queue_box.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	queue_box.visible = false
+	layer.add_child(queue_box)
+	cursor = Cursor.new()
+	cursor.shut = close_menu
+	add_child(cursor)
+	pop = Popups.new()
+	pop.m = self
+	layer.add_child(pop)
+
+
+func menu_open() -> bool:
+	return win != null and win.visible and not win.get_meta("closing", false)
+
+
+func toggle_menu(mode: String) -> void:
+	if menu_open() and win.mode == mode:
+		close_menu()
+		return
+	open_menu(mode)
+
+
+func open_menu(mode: String, page := "") -> void:
+	if win == null or win.mode != mode:
+		if win != null:
+			win.queue_free()
+		win = Win.new()
+		win.m = self
+		win.mode = mode
+		layer.add_child(win)
+		layer.move_child(win, 0)
+	win.appear(page)
+	cursor.opening(win)
+	sound("open")
+	me_wait = minf(me_wait, 0.5)
+
+
+func close_menu() -> void:
+	if not menu_open():
+		return
+	win.vanish()
+	hum(0.0)
+	hold_balance = false
+	set_balance(int(data.get("coins", balance)))
+	sound("close")
+	get_viewport().gui_release_focus()
+
+
+func restyle() -> void:
+	Ui.P = DARK if bool(pref("dark_mode", false)) else LIGHT
+	queue_box.theme = Ui.make_theme()
+	if win != null:
+		var mode := win.mode
+		var page := win.page
+		win.queue_free()
+		win = null
+		open_menu(mode, page)
+
+
+func popup(pic_id: String, head: String, body: String, stay := 5.0, tint := Color.TRANSPARENT) -> void:
+	if pop != null:
+		pop.show_one(pic_id, head, body, stay, tint)
+
+
+func sound(id: String, pitch := 1.0, loud := 1.0) -> void:
+	var level := float(pref("volume", 0.7)) * loud
+	if bool(pref("mute", false)) or level <= 0.01:
+		return
+	var player: AudioStreamPlayer = null
+	for p in _players_audio:
+		if not p.playing:
+			player = p
+			break
+	if player == null:
+		if _players_audio.size() >= 14:
+			return
+		player = AudioStreamPlayer.new()
+		add_child(player)
+		_players_audio.append(player)
+	player.stream = Ui.wave(id)
+	player.pitch_scale = pitch
+	player.volume_db = linear_to_db(level)
+	player.play()
+
+
+# The rising engine note in Crash. 0 stops it.
+func hum(pitch: float) -> void:
+	if pitch <= 0.0 or bool(pref("mute", false)):
+		if _hum != null:
+			_hum.stop()
+		return
+	if _hum == null:
+		_hum = AudioStreamPlayer.new()
+		_hum.stream = Ui.wave("hum")
+		add_child(_hum)
+	_hum.pitch_scale = clampf(pitch, 0.3, 6.0)
+	_hum.volume_db = linear_to_db(float(pref("volume", 0.7)) * 0.6)
+	if not _hum.playing:
+		_hum.play()
+
+
+func _tip(message: String) -> void:
+	popup("info", "Wee Johns", message)
+
+
+# --- Chat ---
+
+func _on_chat_line(node: Node) -> void:
+	if not (node is Label) or node.has_meta("spc") or not on_wj():
+		return
+	var raw := str(node.text)
+	node.set_meta("spc", true)
+	# Data for the menus, never shown in chat.
+	if raw.begins_with("WJX|") or raw.begins_with("WJD|"):
+		node.visible = false
+		var bits := raw.split("|", true, 2)
+		if bits.size() == 3 and bits[0] == "WJX":
+			var d = JSON.parse_string(bits[2])
+			if d is Dictionary:
+				_on_data(bits[1], d)
+		elif bits.size() == 3 and bits[1] == "queue":
+			_handle_queue(bits[2])
+		return
+	# Commands other people type are broadcast like any message; hide them to keep chat clear.
+	var at := raw.find(" : ")
+	if at != -1 and raw.substr(at + 3).strip_edges().begins_with("!") and bool(pref("hide_commands", true)):
+		node.visible = false
+		return
+	var km := _rx_kill.search(raw)
+	if km:
+		if bool(pref("killfeed", true)):
+			_add_kill_feed(km.get_string(1), km.get_string(2), km.get_string(3))
+		node.visible = false
+		return
+	if capturing > 0.0 and at == -1:
+		reply(raw)
+		node.visible = win == null or not win.visible
+		return
+	node.visible = false
+	var rt := RichTextLabel.new()
+	rt.set_meta("spc", true)
+	rt.bbcode_enabled = true
+	rt.fit_content = true
+	rt.scroll_active = false
+	rt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rt.text = _prettify(raw)
+	node.add_sibling(rt)
+	hooked_vbox.move_child(rt, node.get_index())
+	_register_anim_line(rt, raw)
+	var tw := rt.create_tween()
+	tw.tween_property(rt, "modulate:a", 0.0, 2.0).set_delay(5.0)
+	tw.tween_callback(rt.queue_free)
+
+
+func _handle_queue(rest: String) -> void:
+	var d := {}
+	for bit in rest.split("|", false):
+		var kv := bit.split("=", true, 1)
+		if kv.size() == 2:
+			d[kv[0]] = kv[1]
+	queue_age = 0.0
+	queue_box.visible = true
+	queue_text.text = "You're in! Pick a team." if str(d.get("in", "")) == "true" else "In line: %d ahead of you. VIPs skip it." % int(d.get("ahead", 0))
+
+
+# =============================================================================
+# Names, titles, chat and the join button
+# =============================================================================
+
+var _wj_joining := false
+var _wj_join_btn: Button = null
+
 
 func _spec_parts(spec: String) -> Dictionary:
 	var s := spec
@@ -477,1710 +655,6 @@ func _siren_color() -> Color:
 	return Color(0.11, 0.33, 1.0)
 
 
-func _parse_cycle(spec: String) -> Array:
-	var out: Array = []
-	for part in spec.trim_prefix("cycle:").split(",", false):
-		var h := str(part).strip_edges()
-		if h.is_valid_html_color():
-			out.append(Color(h))
-	return out
-
-
-# --- Visibility + cursor ------------------------------------------------------
-
-# True only on a Wee Johns server - the host (ServerTools) tags the lobby
-# wjserver=1. The whole mod stays dormant on every other server so it never
-# sends commands, styles chat, or shows its menu where it doesn't belong.
-func _is_wj_server() -> bool:
-	return Network.lobby_id != 0 and Steam.getLobbyData(Network.lobby_id, "wjserver") == "1"
-
-
-func _apply_visibility() -> void:
-	if not is_instance_valid(ui_layer):
-		return
-	var in_lobby: bool = _is_wj_server()
-	if ui_layer.visible != in_lobby:
-		ui_layer.visible = in_lobby
-		if not in_lobby and open:
-			open = false
-			if is_instance_valid(menu_root):
-				menu_root.visible = false
-				menu_root.modulate.a = 0.0
-			_set_free_mouse(false)
-
-
-func _set_free_mouse(want: bool) -> void:
-	var me = Globals.get_player_by_id(Network.steam_id)
-	if me == null:
-		return
-	me.admin_menu_active = want
-	if me.avatar is Human:
-		me.avatar.free_mouse_override = want
-
-
-# --- UI construction ----------------------------------------------------------
-
-func _sb(bg: Color, radius: int = 5, bw: int = 0, bc: Color = Color(0, 0, 0, 0), ph: int = 10, pv: int = 6) -> StyleBoxFlat:
-	var s := StyleBoxFlat.new()
-	s.bg_color = bg
-	s.set_corner_radius_all(radius)
-	s.content_margin_left = ph
-	s.content_margin_right = ph
-	s.content_margin_top = pv
-	s.content_margin_bottom = pv
-	if bw > 0:
-		s.set_border_width_all(bw)
-		s.border_color = bc
-	return s
-
-
-func _build_theme() -> Theme:
-	var th := Theme.new()
-	# XP-style buttons: light face, gray border, blue hover edge
-	th.set_stylebox("normal", "Button", _sb(Color(XP_BTN), 3, 1, Color(XP_BTN_BORDER), 10, 5))
-	th.set_stylebox("hover", "Button", _sb(Color(XP_BTN_HOVER), 3, 1, Color(XP_SEL), 10, 5))
-	th.set_stylebox("pressed", "Button", _sb(Color(XP_BTN_PRESS), 3, 1, Color(XP_SEL), 10, 5))
-	th.set_stylebox("focus", "Button", StyleBoxEmpty.new())
-	th.set_stylebox("disabled", "Button", _sb(Color(XP_BTN_DISABLED), 3, 1, Color(XP_BTN_BORDER), 10, 5))
-	th.set_color("font_color", "Button", Color(XP_TEXT))
-	th.set_color("font_hover_color", "Button", Color(XP_TEXT))
-	th.set_color("font_pressed_color", "Button", Color(XP_TEXT))
-	th.set_color("font_disabled_color", "Button", Color(XP_MUTED))
-	# White sunken fields
-	th.set_stylebox("normal", "LineEdit", _sb(Color(XP_FIELD), 2, 1, Color(XP_BORDER), 7, 5))
-	th.set_stylebox("focus", "LineEdit", _sb(Color(XP_FIELD), 2, 1, Color(XP_SEL), 7, 5))
-	th.set_color("font_color", "LineEdit", Color(XP_TEXT))
-	th.set_color("font_placeholder_color", "LineEdit", Color(XP_MUTED))
-	th.set_color("caret_color", "LineEdit", Color(XP_TITLE))
-	# Checkboxes + dropdown text read dark on the light body
-	th.set_color("font_color", "CheckBox", Color(XP_TEXT))
-	th.set_color("font_hover_color", "CheckBox", Color(XP_TEXT))
-	th.set_color("font_color", "Label", Color(XP_TEXT))
-	# The game outlines/shadows every glyph for the dark world - that turns dark
-	# text to mud on the light XP body. Strip it so text is crisp.
-	for t in ["Label", "Button", "CheckBox", "LineEdit", "OptionButton", "SpinBox", "RichTextLabel"]:
-		th.set_constant("outline_size", t, 0)
-		th.set_color("font_outline_color", t, Color(0, 0, 0, 0))
-	th.set_constant("shadow_offset_x", "Label", 0)
-	th.set_constant("shadow_offset_y", "Label", 0)
-	th.set_color("font_shadow_color", "Label", Color(0, 0, 0, 0))
-	return th
-
-
-func _ensure_ui() -> void:
-	if is_instance_valid(ui_layer):
-		return
-	ui_layer = CanvasLayer.new()
-	ui_layer.layer = 50
-	ui_layer.visible = false
-	Globals.main.add_child(ui_layer)
-
-	# Private kill feed, top-centre, separate from the panel.
-	feed_box = VBoxContainer.new()
-	feed_box.anchor_left = 0.5
-	feed_box.anchor_right = 0.5
-	feed_box.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	feed_box.offset_top = 64
-	feed_box.add_theme_constant_override("separation", 3)
-	feed_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ui_layer.add_child(feed_box)
-
-	# Queue banner, top-centre, shown while you're waiting for a slot.
-	queue_banner = PanelContainer.new()
-	queue_banner.anchor_left = 0.5
-	queue_banner.anchor_right = 0.5
-	queue_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	queue_banner.offset_top = 24
-	queue_banner.visible = false
-	queue_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var qb_sb := StyleBoxFlat.new()
-	qb_sb.bg_color = Color(0.04, 0.05, 0.08, 0.86)
-	qb_sb.set_corner_radius_all(8)
-	qb_sb.set_border_width_all(2)
-	qb_sb.border_color = Color(GOLD)
-	qb_sb.set_content_margin_all(10)
-	queue_banner.add_theme_stylebox_override("panel", qb_sb)
-	queue_banner_label = Label.new()
-	queue_banner_label.add_theme_font_size_override("font_size", 16)
-	queue_banner_label.add_theme_color_override("font_color", Color.WHITE)
-	queue_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	queue_banner.add_child(queue_banner_label)
-	ui_layer.add_child(queue_banner)
-
-	var theme := _build_theme()
-	tab_active_sb = _sb(Color(XP_SEL), 3, 1, Color(XP_TITLE), 10, 5)
-
-	# Fullscreen menu, reachable only via F6 / F7. Fades in and out.
-	menu_root = Control.new()
-	menu_root.set_anchors_preset(Control.PRESET_FULL_RECT)
-	menu_root.visible = false
-	menu_root.modulate.a = 0.0
-	ui_layer.add_child(menu_root)
-
-	var backdrop := ColorRect.new()
-	backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
-	backdrop.color = Color(0, 0, 0, 0.55)
-	menu_root.add_child(backdrop)
-
-	panel = PanelContainer.new()
-	panel.theme = theme
-	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	panel.offset_left = 48
-	panel.offset_top = 36
-	panel.offset_right = -48
-	panel.offset_bottom = -36
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(XP_BODY)
-	bg.set_border_width_all(3)
-	bg.border_color = Color(XP_TITLE)
-	bg.corner_radius_top_left = 8
-	bg.corner_radius_top_right = 8
-	bg.set_content_margin_all(0)
-	bg.shadow_color = Color(0, 0, 0, 0.5)
-	bg.shadow_size = 12
-	panel.add_theme_stylebox_override("panel", bg)
-	menu_root.add_child(panel)
-
-	var root := VBoxContainer.new()
-	root.add_theme_constant_override("separation", 0)
-	panel.add_child(root)
-
-	# XP title bar (flush blue bar with white title + red close)
-	var titlebar := PanelContainer.new()
-	var tb_sb := _sb(Color(XP_TITLE), 0, 0, Color(0, 0, 0, 0), 10, 5)
-	tb_sb.corner_radius_top_left = 5
-	tb_sb.corner_radius_top_right = 5
-	titlebar.add_theme_stylebox_override("panel", tb_sb)
-	var header := HBoxContainer.new()
-	header.add_theme_constant_override("separation", 8)
-	var title := Label.new()
-	title.text = "WeeJohns.exe"
-	title.add_theme_font_size_override("font_size", 18)
-	title.add_theme_color_override("font_color", Color.WHITE)
-	header.add_child(title)
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(spacer)
-	var coin_icon := Label.new()
-	coin_icon.text = "●"
-	coin_icon.add_theme_color_override("font_color", Color(GOLD))
-	coin_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	header.add_child(coin_icon)
-	coins_label = Label.new()
-	coins_label.text = "-- coins"
-	coins_label.add_theme_font_size_override("font_size", 15)
-	coins_label.add_theme_color_override("font_color", Color.WHITE)
-	coins_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	header.add_child(coins_label)
-	var gap := Control.new()
-	gap.custom_minimum_size = Vector2(8, 0)
-	header.add_child(gap)
-	# Light / dark theme toggle. Labelled with the mode it switches TO.
-	var theme_btn := Button.new()
-	theme_btn.text = "Light" if dark_mode else "Dark"
-	theme_btn.custom_minimum_size = Vector2(54, 24)
-	theme_btn.tooltip_text = "Toggle dark mode"
-	theme_btn.add_theme_stylebox_override("normal", _sb(Color(XP_SEL), 3, 1, Color(0, 0, 0, 0), 8, 2))
-	theme_btn.add_theme_stylebox_override("hover", _sb(Color(XP_SEL).lightened(0.12), 3, 1, Color.WHITE, 8, 2))
-	theme_btn.add_theme_stylebox_override("pressed", _sb(Color(XP_SEL).darkened(0.1), 3, 1, Color(0, 0, 0, 0), 8, 2))
-	theme_btn.add_theme_color_override("font_color", Color.WHITE)
-	theme_btn.add_theme_color_override("font_hover_color", Color.WHITE)
-	theme_btn.pressed.connect(func(): _set_dark_mode(not dark_mode))
-	header.add_child(theme_btn)
-	var gap_t := Control.new()
-	gap_t.custom_minimum_size = Vector2(6, 0)
-	header.add_child(gap_t)
-	var close := Button.new()
-	close.text = "✕"
-	close.custom_minimum_size = Vector2(30, 24)
-	close.add_theme_stylebox_override("normal", _sb(Color(XP_RED), 3, 1, Color("8E3A3A"), 6, 2))
-	close.add_theme_stylebox_override("hover", _sb(Color("E06666"), 3, 1, Color("8E3A3A"), 6, 2))
-	close.add_theme_stylebox_override("pressed", _sb(Color("A83E3E"), 3, 1, Color("8E3A3A"), 6, 2))
-	close.add_theme_color_override("font_color", Color.WHITE)
-	close.add_theme_color_override("font_hover_color", Color.WHITE)
-	close.pressed.connect(_toggle_panel)
-	header.add_child(close)
-	titlebar.add_child(header)
-	root.add_child(titlebar)
-
-	# Padded body
-	var body := MarginContainer.new()
-	body.add_theme_constant_override("margin_left", 16)
-	body.add_theme_constant_override("margin_right", 16)
-	body.add_theme_constant_override("margin_top", 12)
-	body.add_theme_constant_override("margin_bottom", 14)
-	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	root.add_child(body)
-	var inner := VBoxContainer.new()
-	inner.add_theme_constant_override("separation", 12)
-	body.add_child(inner)
-
-	# Tabs
-	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override("separation", 4)
-	for tab in ["Stats", "Level", "Leaderboard", "Colours", "Titles", "Inventory", "Wallet", "Info", "Report"]:
-		var b := Button.new()
-		b.text = tab
-		b.custom_minimum_size = Vector2(66, 32)
-		b.pressed.connect(_show_tab.bind(tab))
-		tab_buttons[tab] = b
-		tabs.add_child(b)
-	inner.add_child(tabs)
-
-	var rule := Panel.new()
-	rule.custom_minimum_size = Vector2(0, 2)
-	rule.add_theme_stylebox_override("panel", _sb(Color(XP_TITLE), 1, 0, Color(0, 0, 0, 0), 0, 0))
-	inner.add_child(rule)
-
-	content = VBoxContainer.new()
-	content.add_theme_constant_override("separation", 8)
-	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	# Tab content scrolls as a whole when it's taller than the panel.
-	var content_scroll := ScrollContainer.new()
-	content_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	content_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	content_scroll.add_child(content)
-	inner.add_child(content_scroll)
-
-	# Output - a soft rounded card, hidden until a command replies
-	output_box = VBoxContainer.new()
-	output_box.add_theme_constant_override("separation", 6)
-	output_box.visible = false
-	var inset := PanelContainer.new()
-	inset.add_theme_stylebox_override("panel", _sb(Color("1b1d28"), 10, 1, Color(XP_BORDER), 16, 13))
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(0, 150)
-	output = RichTextLabel.new()
-	output.bbcode_enabled = true
-	output.fit_content = true
-	output.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	output.custom_minimum_size = Vector2(524, 0)
-	output.add_theme_color_override("default_color", Color("e7e7ec"))
-	scroll.add_child(output)
-	inset.add_child(scroll)
-	output_box.add_child(inset)
-	inner.add_child(output_box)
-
-	_show_tab("Stats")
-
-
-func _toggle_panel() -> void:
-	if not is_instance_valid(menu_root) or not ui_layer.visible:
-		return
-	open = not open
-	_fade_menu(open)
-	_refresh_mouse()
-
-
-func _apply_theme() -> void:
-	if dark_mode:
-		XP_TITLE = "1b3b63"; XP_SEL = "2f6bd8"
-		XP_BODY = "20232b"; XP_FIELD = "2b2f3a"
-		XP_BTN = "313642"; XP_BTN_HOVER = "3b4252"
-		XP_BTN_PRESS = "262a33"; XP_BTN_DISABLED = "2a2d36"
-		XP_BORDER = "3a4150"; XP_BTN_BORDER = "4a5160"
-		XP_TEXT = "e6e8ee"; XP_MUTED = "9aa0ad"; XP_RED = "c75050"
-	else:
-		XP_TITLE = "0A54CC"; XP_SEL = "2F6BD8"
-		XP_BODY = "ECE9D8"; XP_FIELD = "FFFFFF"
-		XP_BTN = "ECE9D8"; XP_BTN_HOVER = "FBFBF4"
-		XP_BTN_PRESS = "D7D3C2"; XP_BTN_DISABLED = "E3E0D2"
-		XP_BORDER = "7F9DB9"; XP_BTN_BORDER = "8E8F8E"
-		XP_TEXT = "1A1A1A"; XP_MUTED = "5B5B50"; XP_RED = "C75050"
-
-
-func _set_dark_mode(on: bool) -> void:
-	if on == dark_mode and is_instance_valid(ui_layer):
-		return
-	dark_mode = on
-	_apply_theme()
-	_save_prefs()
-	_rebuild_menu()
-
-
-func _rebuild_menu() -> void:
-	# Palette lives in styleboxes baked at build time, so repaint by freeing the
-	# whole F6 layer and rebuilding it, then restoring the open tab + state.
-	var was_open := open
-	var tab := current_tab
-	if is_instance_valid(ui_layer):
-		ui_layer.queue_free()
-	ui_layer = null
-	menu_root = null
-	content = null
-	_ensure_ui()
-	if is_instance_valid(ui_layer):
-		ui_layer.visible = true
-	_show_tab(tab)
-	open = was_open
-	if is_instance_valid(menu_root):
-		menu_root.visible = was_open
-		menu_root.modulate.a = 1.0 if was_open else 0.0
-	_refresh_mouse()
-
-
-func _load_prefs() -> void:
-	var cf := ConfigFile.new()
-	if cf.load("user://wjsp_prefs.cfg") == OK:
-		dark_mode = bool(cf.get_value("ui", "dark_mode", false))
-	_apply_theme()
-
-
-func _save_prefs() -> void:
-	var cf := ConfigFile.new()
-	cf.load("user://wjsp_prefs.cfg")
-	cf.set_value("ui", "dark_mode", dark_mode)
-	cf.save("user://wjsp_prefs.cfg")
-
-
-func _fade_menu(show_it: bool) -> void:
-	if not is_instance_valid(menu_root):
-		return
-	if show_it:
-		menu_root.visible = true
-		var tw := menu_root.create_tween()
-		tw.tween_property(menu_root, "modulate:a", 1.0, 0.14)
-	else:
-		var tw := menu_root.create_tween()
-		tw.tween_property(menu_root, "modulate:a", 0.0, 0.12)
-		tw.tween_callback(func(): if not open and is_instance_valid(menu_root): menu_root.visible = false)
-
-
-# Admin's dedicated key (F7): jump straight to the Admin tab, or close if already there.
-func _open_admin() -> void:
-	_toggle_admin()
-
-
-func _highlight_tabs() -> void:
-	for tab in tab_buttons:
-		var b = tab_buttons[tab]
-		if tab == current_tab:
-			b.add_theme_stylebox_override("normal", tab_active_sb)
-			b.add_theme_stylebox_override("hover", tab_active_sb)
-			b.add_theme_color_override("font_color", Color.WHITE)
-			b.add_theme_color_override("font_hover_color", Color.WHITE)
-		else:
-			b.remove_theme_stylebox_override("normal")
-			b.remove_theme_stylebox_override("hover")
-			b.remove_theme_color_override("font_color")
-			b.remove_theme_color_override("font_hover_color")
-
-
-func _clear_content() -> void:
-	for c in content.get_children():
-		c.queue_free()
-
-
-func _mk_btn(label: String, cb: Callable, min_w: int = 0) -> Button:
-	var b := Button.new()
-	b.text = label
-	b.pressed.connect(cb)
-	if min_w > 0:
-		b.custom_minimum_size = Vector2(min_w, 0)
-	return b
-
-
-func _mk_field(placeholder: String, w: int) -> LineEdit:
-	var le := LineEdit.new()
-	le.placeholder_text = placeholder
-	le.custom_minimum_size = Vector2(w, 0)
-	return le
-
-
-func _show_tab(tab: String) -> void:
-	if not is_instance_valid(content):
-		return
-	current_tab = tab
-	_highlight_tabs()
-	_hide_output()
-	_clear_content()
-	shop_anim.clear()
-	content.modulate.a = 0.0
-	var _ctw := content.create_tween()
-	_ctw.tween_property(content, "modulate:a", 1.0, 0.12)
-	match tab:
-		"Stats":
-			stats_view = VBoxContainer.new()
-			stats_view.add_theme_constant_override("separation", 8)
-			content.add_child(stats_view)
-			var loading := Label.new()
-			loading.text = "Loading your stats..."
-			loading.add_theme_color_override("font_color", Color(XP_MUTED))
-			stats_view.add_child(loading)
-			content.add_child(HSeparator.new())
-			var row := HBoxContainer.new()
-			row.add_theme_constant_override("separation", 6)
-			row.add_child(_mk_btn("Refresh", _cmd_silent.bind("!wjdata stats"), 90))
-			row.add_child(_mk_btn("By Team", _cmd.bind("!teams"), 100))
-			row.add_child(_mk_btn("Rivals", _cmd.bind("!rivals"), 90))
-			row.add_child(_mk_btn("Achievements", _cmd.bind("!achievements"), 130))
-			row.add_child(_mk_btn("Titles", _cmd.bind("!titles"), 90))
-			content.add_child(row)
-			_cmd_silent("!wjdata stats")
-		"Level":
-			level_view = VBoxContainer.new()
-			level_view.add_theme_constant_override("separation", 8)
-			content.add_child(level_view)
-			if my_stats.is_empty():
-				var loading := Label.new()
-				loading.text = "Loading your level..."
-				loading.add_theme_color_override("font_color", Color(XP_MUTED))
-				level_view.add_child(loading)
-			else:
-				_render_level(my_stats)
-			_cmd_silent("!wjdata stats")
-		"Leaderboard":
-			var lbhead := Label.new()
-			lbhead.text = "Top players — pick a category"
-			lbhead.add_theme_font_size_override("font_size", 15)
-			lbhead.add_theme_color_override("font_color", Color(XP_TITLE))
-			content.add_child(lbhead)
-			var lbsub := Label.new()
-			lbsub.text = "Results open below."
-			lbsub.add_theme_color_override("font_color", Color(XP_MUTED))
-			content.add_child(lbsub)
-			var grid := GridContainer.new()
-			grid.columns = 3
-			grid.add_theme_constant_override("h_separation", 6)
-			grid.add_theme_constant_override("v_separation", 6)
-			for pair in [["Score", "!top"], ["Kills", "!top kills"], ["Wins", "!top wins"],
-					["Coins", "!top coins"], ["Damage", "!top dmg"], ["Playtime", "!top playtime"]]:
-				grid.add_child(_mk_btn(pair[0], _cmd.bind(pair[1]), 162))
-			content.add_child(grid)
-		"Colours":
-			_build_color_carousel()
-			if Network.lobby_id != 0:
-				_cmd_silent("!wjdata stats")
-		"Titles":
-			_build_titles_carousel()
-			if Network.lobby_id != 0:
-				_cmd_silent("!wjdata stats")
-		"Inventory":
-			_inv_eq_color = _base_spec(_color_for(Network.steam_id))
-			_inv_eq_title = _title_for(Network.steam_id)
-			_build_inventory_tab()
-			if Network.lobby_id != 0:
-				_cmd_silent("!wjdata stats")
-		"Wallet":
-			_build_wallet_tab()
-		"Info":
-			_build_info_tab()
-		"Report":
-			_build_report_tab()
-
-
-func _build_report_tab() -> void:
-	var intro := Label.new()
-	intro.text = "Report a player or a bug. Reports go straight to the admins."
-	intro.add_theme_color_override("font_color", Color(XP_MUTED))
-	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	intro.custom_minimum_size = Vector2(520, 0)
-	content.add_child(intro)
-
-	# Report type: Player vs Bug.
-	var trow := HBoxContainer.new()
-	trow.add_theme_constant_override("separation", 8)
-	var tl := Label.new()
-	tl.text = "Type"
-	tl.custom_minimum_size = Vector2(72, 0)
-	trow.add_child(tl)
-	report_type_opt = OptionButton.new()
-	report_type_opt.add_item("Player report")
-	report_type_opt.add_item("Bug report")
-	report_type_opt.custom_minimum_size = Vector2(200, 0)
-	report_type_opt.item_selected.connect(_on_report_type)
-	trow.add_child(report_type_opt)
-	content.add_child(trow)
-
-	# Offending player (shown only for player reports).
-	report_player_row = HBoxContainer.new()
-	report_player_row.add_theme_constant_override("separation", 8)
-	var pl := Label.new()
-	pl.text = "Player"
-	pl.custom_minimum_size = Vector2(72, 0)
-	report_player_row.add_child(pl)
-	report_player_opt = OptionButton.new()
-	report_player_opt.custom_minimum_size = Vector2(200, 0)
-	report_player_row.add_child(report_player_opt)
-	report_player_row.add_child(_mk_btn("Refresh", _fill_report_players, 72))
-	content.add_child(report_player_row)
-
-	var dl := Label.new()
-	dl.text = "Details"
-	dl.add_theme_color_override("font_color", Color(XP_MUTED))
-	content.add_child(dl)
-	report_reason = TextEdit.new()
-	report_reason.placeholder_text = "What happened? Be specific - what they did, or how to trigger the bug."
-	report_reason.custom_minimum_size = Vector2(520, 88)
-	report_reason.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
-	content.add_child(report_reason)
-
-	content.add_child(_mk_btn("Submit report", _submit_report, 160))
-	report_status = Label.new()
-	report_status.add_theme_color_override("font_color", Color(XP_MUTED))
-	content.add_child(report_status)
-
-	_fill_report_players()
-	_on_report_type(report_type_opt.selected)
-
-
-func _on_report_type(idx: int) -> void:
-	if is_instance_valid(report_player_row):
-		report_player_row.visible = (idx == 0)
-
-
-func _fill_report_players() -> void:
-	if not is_instance_valid(report_player_opt):
-		return
-	report_player_opt.clear()
-	var lobby: int = Network.lobby_id
-	if lobby == 0:
-		return
-	for i in Steam.getNumLobbyMembers(lobby):
-		var mid: int = Steam.getLobbyMemberByIndex(lobby, i)
-		if mid == Network.steam_id:
-			continue
-		var idx: int = report_player_opt.item_count
-		report_player_opt.add_item(Steam.getFriendPersonaName(mid))
-		report_player_opt.set_item_metadata(idx, mid)
-
-
-func _submit_report() -> void:
-	var text: String = report_reason.text.strip_edges() if is_instance_valid(report_reason) else ""
-	if report_type_opt.selected == 0:
-		if report_player_opt.item_count == 0 or report_player_opt.selected < 0:
-			_set_report_status("No player selected - hit Refresh, then pick one.")
-			return
-		var pid: int = int(report_player_opt.get_item_metadata(report_player_opt.selected))
-		if text == "":
-			text = "(no reason given)"
-		_cmd_silent("!report %d %s" % [pid, text])
-		_set_report_status("Player report sent. Thanks.")
-	else:
-		if text == "":
-			_set_report_status("Describe the bug first.")
-			return
-		_cmd_silent("!bug %s" % text)
-		_set_report_status("Bug report sent. Thanks.")
-	if is_instance_valid(report_reason):
-		report_reason.text = ""
-
-
-func _set_report_status(msg: String) -> void:
-	if is_instance_valid(report_status):
-		report_status.text = msg
-
-
-func _set_coins(n: int) -> void:
-	my_coins = n
-	if is_instance_valid(coins_label):
-		coins_label.text = ("%s coins" % _commas(n)) if n >= 0 else "-- coins"
-	if is_instance_valid(wallet_balance):
-		wallet_balance.text = _commas(n) if n >= 0 else "--"
-
-
-func _commas(n: int) -> String:
-	var s := str(abs(n))
-	var out := ""
-	var c := 0
-	for i in range(s.length() - 1, -1, -1):
-		out = s[i] + out
-		c += 1
-		if c % 3 == 0 and i > 0:
-			out = "," + out
-	return ("-" + out) if n < 0 else out
-
-
-func _build_wallet_tab() -> void:
-	wallet_anim_kind = ""
-	wallet_pending = false
-	wallet_result = {}
-
-	# Balance card
-	var bal_card := PanelContainer.new()
-	bal_card.add_theme_stylebox_override("panel", _sb(Color(XP_FIELD), 6, 1, Color(XP_BORDER), 14, 12))
-	var bal_row := HBoxContainer.new()
-	bal_row.add_theme_constant_override("separation", 10)
-	var bl := Label.new()
-	bl.text = "BALANCE"
-	bl.add_theme_font_size_override("font_size", 12)
-	bl.add_theme_color_override("font_color", Color(XP_MUTED))
-	bl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	bal_row.add_child(bl)
-	wallet_balance = Label.new()
-	wallet_balance.text = _commas(my_coins) if my_coins >= 0 else "--"
-	wallet_balance.add_theme_font_size_override("font_size", 26)
-	wallet_balance.add_theme_color_override("font_color", Color(XP_TITLE))
-	bal_row.add_child(wallet_balance)
-	var csp := Control.new()
-	csp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bal_row.add_child(csp)
-	bal_row.add_child(_mk_btn("Jackpot", _cmd.bind("!jackpot"), 100))
-	bal_card.add_child(bal_row)
-	content.add_child(bal_card)
-	if Network.lobby_id != 0:
-		_cmd_silent("!wjdata stats")
-
-	# Bet control: spinbox + quick chips + presets.
-	var betcard := PanelContainer.new()
-	betcard.add_theme_stylebox_override("panel", _sb(Color(XP_FIELD), 6, 1, Color(XP_BORDER), 12, 10))
-	var bcv := VBoxContainer.new()
-	bcv.add_theme_constant_override("separation", 6)
-	var brow := HBoxContainer.new()
-	brow.add_theme_constant_override("separation", 8)
-	var blab := Label.new()
-	blab.text = "Bet"
-	blab.add_theme_color_override("font_color", Color(XP_MUTED))
-	blab.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	brow.add_child(blab)
-	bet_spin = SpinBox.new()
-	bet_spin.min_value = 1
-	bet_spin.max_value = 1000000
-	bet_spin.step = 10
-	bet_spin.value = 50
-	bet_spin.custom_minimum_size = Vector2(120, 0)
-	brow.add_child(bet_spin)
-	brow.add_child(_mk_btn("½", _wallet_bet_scale.bind(0.5), 40))
-	brow.add_child(_mk_btn("2×", _wallet_bet_scale.bind(2.0), 40))
-	brow.add_child(_mk_btn("Max", _wallet_bet_scale.bind(-1.0), 52))
-	bcv.add_child(brow)
-	var prow := HBoxContainer.new()
-	prow.add_theme_constant_override("separation", 6)
-	for amt in [10, 50, 100, 500, 1000]:
-		prow.add_child(_mk_btn(_commas(amt), _bet_set.bind(amt), 58))
-	bcv.add_child(prow)
-	betcard.add_child(bcv)
-	content.add_child(betcard)
-
-	# Single-player games (instant, play against the house).
-	content.add_child(_wallet_head("SOLO GAMES"))
-	content.add_child(_game_card("Coinflip", "Call it right — pays 2× your bet. 50/50.", [
-		["Heads", _wallet_play.bind("flip", "heads")], ["Tails", _wallet_play.bind("flip", "tails")]]))
-	content.add_child(_game_card("Slots", "Match 3 symbols for up to 25×. Triple 7s wins the whole jackpot.", [
-		["Spin", _wallet_play.bind("slots", "")]]))
-	content.add_child(_game_card("Dice", "Roll two dice: any double pays 3×, a total of 7 or 11 pays 2×.", [
-		["Roll", _wallet_bet_cmd.bind("!dice", "")]]))
-	content.add_child(_game_card("Roulette", "Pick a colour: red/black pay ~2×, green pays 36×.", [
-		["Red", _wallet_bet_cmd.bind("!roulette", "red")], ["Black", _wallet_bet_cmd.bind("!roulette", "black")],
-		["Green", _wallet_bet_cmd.bind("!roulette", "green")]]))
-	content.add_child(_game_card("Crash", "Join the round; the multiplier climbs — cash out before it busts.", [
-		["Join", _wallet_bet_cmd.bind("!crash", "")], ["Cash Out", _cmd.bind("!cashout")]]))
-
-	# Multiplayer games (results announced in chat).
-	content.add_child(_wallet_head("MULTIPLAYER"))
-	content.add_child(_game_card("Lottery", "Buy a ticket; the whole pot is drawn for one winner.", [
-		["Buy ticket", _cmd.bind("!lottery buy")]]))
-	content.add_child(_game_card("Horse race", "Back a horse (1–4). Winner pays out from the pool.", [
-		["Horse 1", _wallet_bet_cmd.bind("!race", "1")], ["Horse 2", _wallet_bet_cmd.bind("!race", "2")],
-		["Horse 3", _wallet_bet_cmd.bind("!race", "3")], ["Horse 4", _wallet_bet_cmd.bind("!race", "4")]]))
-	var duelnote := Label.new()
-	duelnote.text = "Challenge a player directly in chat: !duel <player> <bet>  ·  !rps <player> <bet>"
-	duelnote.add_theme_color_override("font_color", Color(XP_MUTED))
-	duelnote.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	duelnote.custom_minimum_size = Vector2(520, 0)
-	content.add_child(duelnote)
-
-	# Animated stage
-	var stage := PanelContainer.new()
-	stage.add_theme_stylebox_override("panel", _sb(Color(XP_FIELD), 6, 1, Color(XP_BORDER), 18, 18))
-	var sv := VBoxContainer.new()
-	sv.add_theme_constant_override("separation", 12)
-	var reelrow := HBoxContainer.new()
-	reelrow.alignment = BoxContainer.ALIGNMENT_CENTER
-	reelrow.add_theme_constant_override("separation", 14)
-	wallet_reels = []
-	for i in range(3):
-		var cell := PanelContainer.new()
-		cell.add_theme_stylebox_override("panel", _sb(Color(XP_BODY), 6, 1, Color(XP_BORDER), 8, 4))
-		var rl := Label.new()
-		rl.text = "-"
-		rl.add_theme_font_size_override("font_size", 28)
-		rl.add_theme_color_override("font_color", Color(XP_MUTED))
-		rl.custom_minimum_size = Vector2(72, 46)
-		rl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		rl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		cell.add_child(rl)
-		reelrow.add_child(cell)
-		wallet_reels.append(rl)
-	sv.add_child(reelrow)
-	wallet_coin = Label.new()
-	wallet_coin.text = ""
-	wallet_coin.add_theme_font_size_override("font_size", 44)
-	wallet_coin.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sv.add_child(wallet_coin)
-	wallet_msg = RichTextLabel.new()
-	wallet_msg.bbcode_enabled = true
-	wallet_msg.fit_content = true
-	wallet_msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	wallet_msg.custom_minimum_size = Vector2(520, 0)
-	wallet_msg.add_theme_color_override("default_color", Color(XP_TEXT))
-	wallet_msg.text = "[color=#%s]Pick a bet and play.[/color]" % XP_MUTED
-	sv.add_child(wallet_msg)
-	stage.add_child(sv)
-	content.add_child(stage)
-
-
-func _bet_set(amount: int) -> void:
-	if is_instance_valid(bet_spin):
-		bet_spin.value = amount
-
-
-func _wallet_head(text: String) -> Label:
-	var l := Label.new()
-	l.text = text
-	l.add_theme_font_size_override("font_size", 12)
-	l.add_theme_color_override("font_color", Color(XP_TITLE))
-	return l
-
-
-func _game_card(title: String, desc: String, buttons: Array) -> PanelContainer:
-	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", _sb(Color(XP_FIELD), 6, 1, Color(XP_BORDER), 12, 10))
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
-	var left := VBoxContainer.new()
-	left.add_theme_constant_override("separation", 1)
-	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var t := Label.new()
-	t.text = title
-	t.add_theme_font_size_override("font_size", 15)
-	t.add_theme_color_override("font_color", Color(XP_TITLE))
-	left.add_child(t)
-	var d := Label.new()
-	d.text = desc
-	d.add_theme_color_override("font_color", Color(XP_MUTED))
-	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	d.custom_minimum_size = Vector2(300, 0)
-	d.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	left.add_child(d)
-	row.add_child(left)
-	var btns := HBoxContainer.new()
-	btns.add_theme_constant_override("separation", 6)
-	btns.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	for b in buttons:
-		btns.add_child(_mk_btn(str(b[0]), b[1], 72))
-	row.add_child(btns)
-	card.add_child(row)
-	return card
-
-
-func _wallet_bet_scale(factor: float) -> void:
-	if not is_instance_valid(bet_spin):
-		return
-	if factor < 0.0:
-		bet_spin.value = float(max(1, my_coins)) if my_coins > 0 else bet_spin.max_value
-	else:
-		bet_spin.value = float(max(1, int(bet_spin.value * factor)))
-
-
-func _wallet_play(kind: String, side: String) -> void:
-	if wallet_pending:
-		return
-	var bet := int(bet_spin.value) if is_instance_valid(bet_spin) else 50
-	if my_coins >= 0 and bet > my_coins:
-		_wallet_show("[color=#%s]Not enough coins - you have %s.[/color]" % [XP_RED, _commas(my_coins)])
-		return
-	wallet_pending = true
-	wallet_result = {}
-	wallet_anim_t = 0.0
-	wallet_timeout = 4.0
-	if kind == "flip":
-		wallet_anim_kind = "flip"
-		for rl in wallet_reels:
-			if is_instance_valid(rl):
-				rl.text = ""
-		_wallet_show("[color=#%s]Flipping...[/color]" % XP_MUTED)
-		_cmd_silent("!flip %d %s" % [bet, side])
-	else:
-		wallet_anim_kind = "slots"
-		if is_instance_valid(wallet_coin):
-			wallet_coin.text = ""
-		_wallet_show("[color=#%s]Spinning...[/color]" % XP_MUTED)
-		_cmd_silent("!slots %d" % bet)
-
-
-func _wallet_show(bb: String) -> void:
-	if is_instance_valid(wallet_msg):
-		wallet_msg.text = bb
-
-
-func _wallet_bet_cmd(prefix: String, suffix: String) -> void:
-	var bet := int(bet_spin.value) if is_instance_valid(bet_spin) else 50
-	_cmd(("%s %d %s" % [prefix, bet, suffix]).strip_edges())
-
-
-func _consume_wallet_reply(raw: String) -> bool:
-	var f := _rx_flip.search(raw)
-	if f:
-		wallet_result = {"kind": "flip", "side": f.get_string(1), "win": f.get_string(2) == "win", "text": raw}
-		return true
-	var sm := _rx_slots.search(raw)
-	if sm:
-		var win := ("Win x" in raw) or ("777" in raw) or ("JACKPOT" in raw)
-		var push := "Push" in raw
-		wallet_result = {"kind": "slots", "faces": [sm.get_string(1), sm.get_string(2), sm.get_string(3)], "win": win, "push": push, "text": raw}
-		return true
-	var low := raw.to_lower()
-	if ("coins are turned off" in low) or ("bet at once" in low) or ("only have" in low) or ("at least 1" in low) or ("whole number" in low):
-		wallet_result = {"kind": "error", "text": raw}
-		return true
-	return false
-
-
-func _strip_face(t: String) -> String:
-	var i := t.find("]")
-	return t.substr(i + 1).strip_edges() if i >= 0 else t
-
-
-func _tick_wallet(delta: float) -> void:
-	wallet_anim_t += delta
-	wallet_timeout -= delta
-	var kind: String = str(wallet_result.get("kind", ""))
-
-	if kind == "error":
-		_wallet_show("[color=#%s]%s[/color]" % [XP_RED, _esc(str(wallet_result["text"]))])
-		_wallet_stop()
-		return
-	if wallet_result.is_empty() and wallet_timeout <= 0.0:
-		_wallet_show("[color=#%s]No response - try again.[/color]" % XP_MUTED)
-		_wallet_stop()
-		return
-
-	if wallet_anim_kind == "flip":
-		if wallet_result.is_empty() or wallet_anim_t < 0.9:
-			if is_instance_valid(wallet_coin):
-				wallet_coin.text = "H" if int(wallet_anim_t * 12) % 2 == 0 else "T"
-				wallet_coin.add_theme_color_override("font_color", Color(XP_TITLE))
-		else:
-			if is_instance_valid(wallet_coin):
-				wallet_coin.text = "H" if str(wallet_result["side"]) == "heads" else "T"
-				wallet_coin.add_theme_color_override("font_color", Color("2e8b57") if wallet_result["win"] else Color(XP_RED))
-			_wallet_show("[color=#%s]%s[/color]" % ["2e8b57" if wallet_result["win"] else XP_RED, _esc(str(wallet_result["text"]))])
-			if wallet_anim_t > 1.6:
-				_wallet_stop()
-	elif wallet_anim_kind == "slots":
-		var faces: Array = wallet_result.get("faces", [])
-		for i in range(wallet_reels.size()):
-			var lbl = wallet_reels[i]
-			if not is_instance_valid(lbl):
-				continue
-			var stop_at := 0.8 + i * 0.3
-			if (not wallet_result.is_empty()) and wallet_anim_t >= stop_at and faces.size() == 3:
-				lbl.text = str(faces[i])
-				lbl.add_theme_color_override("font_color", Color(XP_TITLE))
-			else:
-				lbl.text = SLOT_SYMBOLS[int(wallet_anim_t * 16 + i * 3) % SLOT_SYMBOLS.size()]
-				lbl.add_theme_color_override("font_color", Color(XP_MUTED))
-		if (not wallet_result.is_empty()) and wallet_anim_t >= 1.4:
-			var col := XP_MUTED
-			if bool(wallet_result.get("win", false)):
-				col = "2e8b57"
-			elif not bool(wallet_result.get("push", false)):
-				col = XP_RED
-			_wallet_show("[color=#%s]%s[/color]" % [col, _esc(_strip_face(str(wallet_result["text"])))])
-			if wallet_anim_t > 2.2:
-				_wallet_stop()
-
-
-func _wallet_stop() -> void:
-	wallet_anim_kind = ""
-	wallet_pending = false
-	wallet_result = {}
-
-
-# Shop: try a cosmetic on your own name for 20s without buying it.
-func _title_disp(item: String) -> String:
-	return str(TITLE_DISPLAY.get(item, item.to_upper()))
-
-
-func _preview_cos(kind: String, value: String, item: String) -> void:
-	preview_until = 20.0
-	if kind == "color":
-		preview_color = value
-	else:
-		preview_title = value
-	_sync_shop_preview()
-	_tip("Previewing %s for 20s - buy it with !buy %s" % [item, item])
-
-
-func _sync_shop_preview() -> void:
-	if is_instance_valid(shop_pv):
-		shop_pv.remove_theme_color_override("font_color")
-		var spec := _color_for(Network.steam_id)
-		if _has_spec(spec):
-			shop_pv.add_theme_color_override("font_color", _anim_color(spec))
-			if _is_anim(spec):
-				shop_pv.set_meta("st_spec", spec)
-				if not shop_pv in shop_anim:
-					shop_anim.append(shop_pv)
-	if is_instance_valid(shop_pv_sub):
-		var t := _title_for(Network.steam_id)
-		shop_pv_sub.text = ("[" + t + "]") if t != "" else ""
-		shop_pv_sub.visible = t != ""
-
-
-func _mk_info_head(text: String) -> Label:
-	var l := Label.new()
-	l.text = text
-	l.add_theme_font_size_override("font_size", 13)
-	l.add_theme_color_override("font_color", Color(XP_TITLE))
-	return l
-
-
-func _card(title: String) -> VBoxContainer:
-	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", _sb(Color(XP_FIELD), 6, 1, Color(XP_BORDER), 14, 11))
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 6)
-	if title != "":
-		var h := Label.new()
-		h.text = title
-		h.add_theme_font_size_override("font_size", 13)
-		h.add_theme_color_override("font_color", Color(XP_TITLE))
-		v.add_child(h)
-	panel.add_child(v)
-	content.add_child(panel)
-	return v
-
-
-func _build_info_tab() -> void:
-	var tier := _my_vip_tier()
-
-	# VIP status
-	var vc := _card("")
-	var vh := Label.new()
-	var tname: String = "VIP++" if tier >= 3 else ("VIP+" if tier == 2 else "VIP")
-	vh.text = ("%s  —  ACTIVE" % tname) if tier > 0 else "VIP"
-	vh.add_theme_font_size_override("font_size", 16)
-	vh.add_theme_color_override("font_color", Color(GOLD) if tier > 0 else Color(XP_MUTED))
-	vc.add_child(vh)
-	var vt := Label.new()
-	vt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	vt.custom_minimum_size = Vector2(520, 0)
-	vt.add_theme_color_override("font_color", Color(XP_TEXT))
-	if tier >= 3:
-		vt.text = "Full customisation: custom tags and custom colours/animations/outlines, every preset colour, double XP, flair, queue skip and higher bet limits."
-	elif tier == 2:
-		vt.text = "Every preset colour unlocked (including animated and legendary), plus double XP, flair, queue skip and higher bet limits."
-	elif tier == 1:
-		vt.text = "Double XP, a [VIP] tag, exclusive colours and titles, higher bet limits, and you skip the queue when the server's full."
-	else:
-		vt.text = "Three tiers: VIP, VIP+ (all preset colours), VIP++ (full custom tags and colours). Type !vip in chat to subscribe."
-	vc.add_child(vt)
-
-	# Players: commend / downvote
-	var pc := _card("PLAYERS")
-	var pnote := Label.new()
-	pnote.text = "Commend good players or downvote bad ones. Reporting lives in the Report tab."
-	pnote.add_theme_color_override("font_color", Color(XP_MUTED))
-	pnote.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	pnote.custom_minimum_size = Vector2(520, 0)
-	pc.add_child(pnote)
-	var players := _lobby_players()
-	if players.is_empty():
-		var none := Label.new()
-		none.text = "No other players in the lobby."
-		none.add_theme_color_override("font_color", Color(XP_MUTED))
-		pc.add_child(none)
-	for pair in players:
-		var pid: int = pair[0]
-		if pid == Network.steam_id:
-			continue
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 6)
-		var nm := Label.new()
-		nm.text = str(pair[1])
-		nm.custom_minimum_size = Vector2(220, 0)
-		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		nm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		row.add_child(nm)
-		row.add_child(_mk_btn("Commend", _cmd_silent.bind("!commend %d" % pid), 92))
-		row.add_child(_mk_btn("Downvote", _cmd_silent.bind("!downvote %d" % pid), 92))
-		pc.add_child(row)
-
-	# Commands
-	var cc := _card("COMMANDS")
-	var cheats := RichTextLabel.new()
-	cheats.bbcode_enabled = true
-	cheats.fit_content = true
-	cheats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	cheats.custom_minimum_size = Vector2(520, 0)
-	cheats.add_theme_color_override("default_color", Color(XP_TEXT))
-	var a := ACCENT
-	cheats.text = ("[color=#%s]Stats & level:[/color] !stats  !level  !top  !achievements  !titles\n" % a) \
-		+ ("[color=#%s]Cosmetics:[/color] !color <x>  !title <x>  !colorspeed <n>   (VIP++: !tag, !customcolor)\n" % a) \
-		+ ("[color=#%s]Coins & games:[/color] !coins  !flip  !slots  !dice  !roulette  !crash  !daily  !jackpot\n" % a) \
-		+ ("[color=#%s]Social:[/color] !commend <p>  !downvote <p>  !report <p>  !bug <text>\n" % a) \
-		+ ("[color=#%s]Voting:[/color] !rtv  !votemap <n>  !nominate <map/mode>\n" % a) \
-		+ ("[color=#%s]VIP:[/color] !vip  —  tiers, perks and how to support" % a)
-	cc.add_child(cheats)
-
-	# Rules
-	var rc := _card("RULES")
-	var rules := RichTextLabel.new()
-	rules.bbcode_enabled = true
-	rules.fit_content = true
-	rules.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	rules.custom_minimum_size = Vector2(520, 0)
-	rules.add_theme_color_override("default_color", Color(XP_TEXT))
-	rules.text = "[b]1.[/b] No cheating, exploiting or macros.\n[b]2.[/b] No team-killing or griefing.\n[b]3.[/b] Be civil — slurs and harassment get you removed.\n[b]4.[/b] No advertising or spam.\n[b]5.[/b] Admin decisions are final. Use the Report tab if someone breaks the rules."
-	rc.add_child(rules)
-
-	# Links
-	var lc := _card("LINKS")
-	var links := Label.new()
-	links.text = "Mod: github.com/ohsafety/weejohns (Wee John's Procedures Pack).  Discord: discord.gg/XBVwaKEprP (or type !discord in chat)."
-	links.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	links.custom_minimum_size = Vector2(520, 0)
-	links.add_theme_color_override("font_color", Color(XP_TEXT))
-	lc.add_child(links)
-
-
-func _report_pid(pid: int) -> void:
-	var reason := ""
-	if is_instance_valid(info_report_field):
-		reason = info_report_field.text.strip_edges()
-	_cmd_silent(("!report %d %s" % [pid, reason]).strip_edges())
-	_tip("Report sent to the admins.")
-
-
-# ============================================================================
-#  Standalone admin window (F7) - plain, high-contrast, every action covered.
-# ============================================================================
-
-func _toggle_admin() -> void:
-	if not _am_admin():
-		return
-	_ensure_admin_ui()
-	admin_open = not admin_open
-	admin_root.visible = admin_open
-	_refresh_mouse()
-	if admin_open:
-		_show_admin_section(admin_section)
-
-
-func _refresh_mouse() -> void:
-	_set_free_mouse(open or admin_open)
-
-
-func _al(text: String, size: int = 0, col: Color = Color.WHITE) -> Label:
-	var l := Label.new()
-	l.text = text
-	if size > 0:
-		l.add_theme_font_size_override("font_size", size)
-	l.add_theme_color_override("font_color", col)
-	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	return l
-
-
-func _ahead(text: String) -> Label:
-	return _al(text, 13, Color(0.55, 0.78, 1.0))
-
-
-func _arow() -> HBoxContainer:
-	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 6)
-	return h
-
-
-func _ensure_admin_ui() -> void:
-	if is_instance_valid(admin_root):
-		return
-	admin_layer = CanvasLayer.new()
-	admin_layer.layer = 60
-	Globals.main.add_child(admin_layer)
-	admin_root = Control.new()
-	admin_root.set_anchors_preset(Control.PRESET_FULL_RECT)
-	admin_root.visible = false
-	admin_layer.add_child(admin_root)
-	var backdrop := ColorRect.new()
-	backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
-	backdrop.color = Color(0, 0, 0, 0.62)
-	admin_root.add_child(backdrop)
-	var panel := PanelContainer.new()
-	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	panel.offset_left = 28
-	panel.offset_top = 22
-	panel.offset_right = -28
-	panel.offset_bottom = -22
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color("16181f")
-	sb.set_border_width_all(2)
-	sb.border_color = Color("3a3f4b")
-	sb.set_content_margin_all(12)
-	panel.add_theme_stylebox_override("panel", sb)
-	admin_root.add_child(panel)
-	var root := VBoxContainer.new()
-	root.add_theme_constant_override("separation", 10)
-	panel.add_child(root)
-	# Title row
-	var titlerow := HBoxContainer.new()
-	titlerow.add_theme_constant_override("separation", 8)
-	titlerow.add_child(_al("ADMIN CONTROL", 20))
-	var sp := Control.new()
-	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	titlerow.add_child(sp)
-	titlerow.add_child(_al("F7 to close", 11, Color(0.6, 0.6, 0.7)))
-	var x := Button.new()
-	x.text = "X"
-	x.custom_minimum_size = Vector2(34, 28)
-	x.pressed.connect(_toggle_admin)
-	titlerow.add_child(x)
-	root.add_child(titlerow)
-	# Section buttons
-	var secrow := HBoxContainer.new()
-	secrow.add_theme_constant_override("separation", 4)
-	admin_sec_buttons = {}
-	for s in ADMIN_SECTIONS:
-		var b := Button.new()
-		b.text = s
-		b.custom_minimum_size = Vector2(118, 30)
-		b.pressed.connect(_show_admin_section.bind(s))
-		admin_sec_buttons[s] = b
-		secrow.add_child(b)
-	root.add_child(secrow)
-	root.add_child(HSeparator.new())
-	# Content
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	admin_content = VBoxContainer.new()
-	admin_content.add_theme_constant_override("separation", 8)
-	admin_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(admin_content)
-	root.add_child(scroll)
-	# Output
-	root.add_child(_al("OUTPUT", 11, Color(0.6, 0.6, 0.7)))
-	var oinset := PanelContainer.new()
-	var osb := StyleBoxFlat.new()
-	osb.bg_color = Color("0c0d12")
-	osb.set_corner_radius_all(4)
-	osb.set_content_margin_all(8)
-	oinset.add_theme_stylebox_override("panel", osb)
-	var oscroll := ScrollContainer.new()
-	oscroll.custom_minimum_size = Vector2(0, 120)
-	admin_out = RichTextLabel.new()
-	admin_out.bbcode_enabled = true
-	admin_out.fit_content = true
-	admin_out.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	admin_out.custom_minimum_size = Vector2(600, 0)
-	admin_out.add_theme_color_override("default_color", Color("d8dbe6"))
-	oscroll.add_child(admin_out)
-	oinset.add_child(oscroll)
-	root.add_child(oinset)
-
-
-func _show_admin_section(s: String) -> void:
-	admin_section = s
-	for name in admin_sec_buttons:
-		var b = admin_sec_buttons[name]
-		if is_instance_valid(b):
-			b.add_theme_color_override("font_color", Color.WHITE if name == s else Color(0.68, 0.68, 0.78))
-	for c in admin_content.get_children():
-		c.queue_free()
-	match s:
-		"Server": _admin_server()
-		"Players": _admin_players()
-		"Economy": _admin_economy()
-		"Moderation": _admin_moderation()
-		"Settings": _admin_settings()
-
-
-func _acmd(command: String) -> void:
-	var me = Globals.get_player_by_id(Network.steam_id)
-	if me == null or me.comms_center == null or me.comms_center.current_comms_device == null:
-		_admin_msg("[color=#ff6666]No active comms device - join a server first.[/color]")
-		return
-	capture_to_admin = true
-	capturing = true
-	capture_until = Time.get_ticks_msec() / 1000.0 + 2.5
-	if is_instance_valid(admin_out):
-		admin_out.text = ""
-	Network.send(1, me.comms_center.current_comms_device, "RPC_parse_text", [command], Network.CHANNEL.COMMUNICATION)
-
-
-func _admin_msg(bb: String) -> void:
-	if is_instance_valid(admin_out):
-		admin_out.text = bb + "\n"
-
-
-# --- Admin sections -----------------------------------------------------------
-
-func _admin_server() -> void:
-	admin_content.add_child(_ahead("MAP & MODE"))
-	var r := _arow()
-	a_map = OptionButton.new()
-	a_map.custom_minimum_size = Vector2(210, 30)
-	for n in _ref_names(Globals.level_references):
-		a_map.add_item(n)
-	r.add_child(a_map)
-	r.add_child(_mk_btn("Load Map", _set_from_opt.bind("!map", func(): return a_map), 110))
-	admin_content.add_child(r)
-	var r2 := _arow()
-	a_mode = OptionButton.new()
-	a_mode.custom_minimum_size = Vector2(210, 30)
-	for n in _ref_names(Globals.gamemode_references):
-		a_mode.add_item(n)
-	r2.add_child(a_mode)
-	r2.add_child(_mk_btn("Set Mode", _set_from_opt.bind("!mode", func(): return a_mode), 110))
-	admin_content.add_child(r2)
-	admin_content.add_child(_ahead("ROUND"))
-	var r3 := _arow()
-	r3.add_child(_mk_btn("End Round", _acmd.bind("!endround"), 100))
-	r3.add_child(_mk_btn("Autopilot ON", _acmd.bind("!autopilot on"), 120))
-	r3.add_child(_mk_btn("Autopilot OFF", _acmd.bind("!autopilot off"), 120))
-	r3.add_child(_mk_btn("Status", _acmd.bind("!status"), 90))
-	admin_content.add_child(r3)
-	admin_content.add_child(_ahead("ANNOUNCE"))
-	var r4 := _arow()
-	a_announce = _mk_field("message to broadcast to everyone", 360)
-	r4.add_child(a_announce)
-	r4.add_child(_mk_btn("Send", func(): _acmd("!announce " + a_announce.text.strip_edges()), 80))
-	admin_content.add_child(r4)
-	admin_content.add_child(_ahead("QUICK ACTIONS"))
-	var r5 := _arow()
-	r5.add_child(_mk_btn("Force Vote (RTV)", _acmd.bind("!rtv"), 140))
-	r5.add_child(_mk_btn("Draw Lottery", _acmd.bind("!lottery draw"), 120))
-	r5.add_child(_mk_btn("Clear Queue", _acmd.bind("!queue clear"), 110))
-	admin_content.add_child(r5)
-
-
-func _admin_players() -> void:
-	admin_content.add_child(_ahead("SELECT PLAYER"))
-	var r := _arow()
-	a_player = OptionButton.new()
-	a_player.custom_minimum_size = Vector2(260, 30)
-	r.add_child(a_player)
-	r.add_child(_mk_btn("Refresh", _admin_refresh_players, 90))
-	admin_content.add_child(r)
-	_admin_refresh_players()
-	admin_content.add_child(_ahead("INPUTS (used by the actions below)"))
-	var fr := _arow()
-	fr.add_child(_al("Amount / VIP days:"))
-	a_amount = SpinBox.new()
-	a_amount.min_value = 0
-	a_amount.max_value = 1000000000
-	a_amount.step = 100
-	a_amount.value = 1000
-	a_amount.custom_minimum_size = Vector2(140, 0)
-	fr.add_child(a_amount)
-	fr.add_child(_al("Timeout:"))
-	a_mins = SpinBox.new()
-	a_mins.min_value = 1
-	a_mins.max_value = 1440
-	a_mins.value = 5
-	a_mins.suffix = "min"
-	a_mins.custom_minimum_size = Vector2(100, 0)
-	fr.add_child(a_mins)
-	admin_content.add_child(fr)
-	var fr2 := _arow()
-	fr2.add_child(_al("Reason:"))
-	a_reason = _mk_field("shown to the player", 220)
-	fr2.add_child(a_reason)
-	fr2.add_child(_al("Title/Tag:"))
-	a_title = _mk_field("title or tag text", 150)
-	fr2.add_child(a_title)
-	admin_content.add_child(fr2)
-	var fr3 := _arow()
-	fr3.add_child(_al("Colour (name or spec):"))
-	a_cosmetic = _mk_field("e.g. rainbow, ff8800, cycle:ff0000,0000ff", 300)
-	fr3.add_child(a_cosmetic)
-	admin_content.add_child(fr3)
-	admin_content.add_child(_ahead("MODERATION"))
-	var g := GridContainer.new()
-	g.columns = 3
-	g.add_theme_constant_override("h_separation", 6)
-	g.add_theme_constant_override("v_separation", 6)
-	g.add_child(_mk_btn("Kick", _a_simple.bind("!kick"), 150))
-	g.add_child(_mk_btn("Ban", _a_simple.bind("!ban"), 150))
-	g.add_child(_mk_btn("Slay", _a_simple.bind("!slay"), 150))
-	g.add_child(_mk_btn("Warn (reason)", _a_warn, 150))
-	g.add_child(_mk_btn("Timeout", _a_timeout, 150))
-	g.add_child(_mk_btn("Un-timeout", _a_simple.bind("!untimeout"), 150))
-	admin_content.add_child(g)
-	admin_content.add_child(_ahead("ECONOMY & COSMETICS"))
-	var g2 := GridContainer.new()
-	g2.columns = 3
-	g2.add_theme_constant_override("h_separation", 6)
-	g2.add_theme_constant_override("v_separation", 6)
-	g2.add_child(_mk_btn("Give Coins", _a_amount_cmd.bind("!addcoins"), 150))
-	g2.add_child(_mk_btn("Set Coins", _a_amount_cmd.bind("!setcoins"), 150))
-	g2.add_child(_mk_btn("Reset Stats", _a_simple.bind("!resetstats"), 150))
-	g2.add_child(_mk_btn("Give Title", _a_give_title, 150))
-	g2.add_child(_mk_btn("Give Tag", _a_give_tag, 150))
-	g2.add_child(_mk_btn("Give Colour", _a_give_color, 150))
-	g2.add_child(_mk_btn("Grant VIP (days)", _a_grant_vip.bind("vip"), 150))
-	g2.add_child(_mk_btn("Grant VIP+ (days)", _a_grant_vip.bind("vip+"), 150))
-	g2.add_child(_mk_btn("Grant VIP++ (days)", _a_grant_vip.bind("vip++"), 150))
-	g2.add_child(_mk_btn("Remove VIP", _a_simple.bind("!vipremove"), 150))
-	admin_content.add_child(g2)
-
-
-func _a_give_tag() -> void:
-	var pid := _a_pid()
-	if pid == 0:
-		_admin_msg("Select a player first.")
-		return
-	var t := a_title.text.strip_edges()
-	if t == "":
-		_admin_msg("Enter tag text in the Title/Tag field first.")
-		return
-	_acmd("!givetag %d %s" % [pid, t])
-
-
-func _a_give_color() -> void:
-	var pid := _a_pid()
-	if pid == 0:
-		_admin_msg("Select a player first.")
-		return
-	var c := a_cosmetic.text.strip_edges()
-	if c == "":
-		_admin_msg("Enter a colour name or spec first.")
-		return
-	_acmd("!givecolor %d %s" % [pid, c])
-
-
-func _a_grant_vip(tier: String) -> void:
-	var pid := _a_pid()
-	if pid == 0:
-		_admin_msg("Select a player first.")
-		return
-	_acmd("!vipgrant %d %d %s" % [pid, int(a_amount.value), tier])
-
-
-func _admin_refresh_players() -> void:
-	if not is_instance_valid(a_player):
-		return
-	var prev := _a_pid()
-	a_player.clear()
-	var i := 0
-	for pair in _lobby_players():
-		a_player.add_item(str(pair[1]))
-		a_player.set_item_metadata(i, int(pair[0]))
-		if int(pair[0]) == prev:
-			a_player.select(i)
-		i += 1
-
-
-func _a_pid() -> int:
-	if is_instance_valid(a_player) and a_player.selected >= 0:
-		var m = a_player.get_item_metadata(a_player.selected)
-		return int(m) if m != null else 0
-	return 0
-
-
-func _a_simple(cmd: String) -> void:
-	var pid := _a_pid()
-	if pid == 0:
-		_admin_msg("Select a player first.")
-		return
-	_acmd("%s %d" % [cmd, pid])
-
-
-func _a_amount_cmd(cmd: String) -> void:
-	var pid := _a_pid()
-	if pid == 0:
-		_admin_msg("Select a player first.")
-		return
-	_acmd("%s %d %d" % [cmd, pid, int(a_amount.value)])
-
-
-func _a_timeout() -> void:
-	var pid := _a_pid()
-	if pid == 0:
-		_admin_msg("Select a player first.")
-		return
-	_acmd(("!timeout %d %d %s" % [pid, int(a_mins.value), a_reason.text.strip_edges()]).strip_edges())
-
-
-func _a_warn() -> void:
-	var pid := _a_pid()
-	if pid == 0:
-		_admin_msg("Select a player first.")
-		return
-	_acmd(("!warn %d %s" % [pid, a_reason.text.strip_edges()]).strip_edges())
-
-
-func _a_give_title() -> void:
-	var pid := _a_pid()
-	if pid == 0:
-		_admin_msg("Select a player first.")
-		return
-	var t := a_title.text.strip_edges()
-	if t == "":
-		_admin_msg("Enter a title first.")
-		return
-	_acmd("!givetitle %d %s" % [pid, t])
-
-
-func _admin_economy() -> void:
-	admin_content.add_child(_ahead("JACKPOT"))
-	var r := _arow()
-	var jb := SpinBox.new()
-	jb.min_value = 0
-	jb.max_value = 1000000000
-	jb.step = 100
-	jb.custom_minimum_size = Vector2(150, 0)
-	r.add_child(_al("Set jackpot to:"))
-	r.add_child(jb)
-	r.add_child(_mk_btn("Apply", func(): _acmd("!setjackpot %d" % int(jb.value)), 90))
-	admin_content.add_child(r)
-	admin_content.add_child(_ahead("SHOP PRICES"))
-	var prices := [["Flat", "color_price"], ["Rich", "rich_price"], ["Animated", "anim_color_price"],
-		["Fancy", "fancy_price"], ["Legendary", "legendary_price"], ["Title", "title_price"]]
-	var g := GridContainer.new()
-	g.columns = 3
-	g.add_theme_constant_override("h_separation", 8)
-	g.add_theme_constant_override("v_separation", 6)
-	for p in prices:
-		g.add_child(_al(str(p[0]) + ":"))
-		var sb := SpinBox.new()
-		sb.min_value = 0
-		sb.max_value = 1000000000
-		sb.step = 50
-		sb.custom_minimum_size = Vector2(130, 0)
-		g.add_child(sb)
-		var key: String = str(p[1])
-		g.add_child(_mk_btn("Set", func(): _acmd("!set shop %s %d" % [key, int(sb.value)]), 70))
-	admin_content.add_child(g)
-	admin_content.add_child(_al("Give or set a player's coins from the Players tab.", 11, Color(0.6, 0.6, 0.7)))
-
-
-func _admin_moderation() -> void:
-	admin_content.add_child(_ahead("VIEW"))
-	var r := _arow()
-	r.add_child(_mk_btn("Reports", _acmd.bind("!reports"), 110))
-	r.add_child(_mk_btn("Bans", _acmd.bind("!bans"), 110))
-	r.add_child(_mk_btn("Timeouts", _acmd.bind("!timeouts"), 110))
-	r.add_child(_mk_btn("VIPs", _acmd.bind("!vips"), 110))
-	admin_content.add_child(r)
-	admin_content.add_child(_ahead("UNBAN"))
-	var r2 := _arow()
-	a_unban = _mk_field("SteamID to unban", 220)
-	r2.add_child(a_unban)
-	r2.add_child(_mk_btn("Unban", func(): _acmd("!unban " + a_unban.text.strip_edges()), 90))
-	admin_content.add_child(r2)
-	admin_content.add_child(_ahead("VIP BY STEAMID"))
-	var r3 := _arow()
-	var vid := _mk_field("SteamID", 200)
-	r3.add_child(vid)
-	var vd := SpinBox.new()
-	vd.min_value = 1
-	vd.max_value = 3650
-	vd.value = 30
-	vd.suffix = "d"
-	vd.custom_minimum_size = Vector2(90, 0)
-	r3.add_child(vd)
-	r3.add_child(_mk_btn("Grant VIP", func(): _acmd("!vipgrant %s %d" % [vid.text.strip_edges(), int(vd.value)]), 100))
-	r3.add_child(_mk_btn("Remove VIP", func(): _acmd("!vipremove " + vid.text.strip_edges()), 110))
-	admin_content.add_child(r3)
-
-
-func _admin_settings() -> void:
-	admin_content.add_child(_ahead("EDIT ANY SETTING"))
-	admin_content.add_child(_al("Change any server setting live (keys are in settings.cfg).", 11, Color(0.6, 0.6, 0.7)))
-	var r := _arow()
-	r.add_child(_al("Section:"))
-	a_setsec = OptionButton.new()
-	a_setsec.custom_minimum_size = Vector2(150, 30)
-	for s in CFG_SECTIONS:
-		a_setsec.add_item(s)
-	r.add_child(a_setsec)
-	r.add_child(_al("Key:"))
-	a_setkey = _mk_field("key", 170)
-	r.add_child(a_setkey)
-	admin_content.add_child(r)
-	var r2 := _arow()
-	r2.add_child(_al("Value:"))
-	a_setval = _mk_field("value", 200)
-	r2.add_child(a_setval)
-	r2.add_child(_mk_btn("Set", _a_setcfg, 80))
-	r2.add_child(_mk_btn("Get", _a_getcfg, 80))
-	admin_content.add_child(r2)
-	admin_content.add_child(_ahead("COMMON TOGGLES"))
-	settings_controls.clear()
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 12)
-	grid.add_theme_constant_override("v_separation", 6)
-	for item in SETTINGS_SCHEMA:
-		grid.add_child(_al(str(item.label)))
-		var ctrl: Control
-		if item.type == "bool":
-			var cb := CheckBox.new()
-			cb.add_theme_color_override("font_color", Color.WHITE)
-			cb.toggled.connect(_on_setting_bool.bind(str(item.sec), str(item.key)))
-			ctrl = cb
-		else:
-			var sb := SpinBox.new()
-			sb.min_value = item.min
-			sb.max_value = item.max
-			sb.step = item.step
-			sb.custom_minimum_size = Vector2(120, 0)
-			sb.value_changed.connect(_on_setting_num.bind(str(item.sec), str(item.key)))
-			ctrl = sb
-		settings_controls[str(item.sec) + "." + str(item.key)] = ctrl
-		grid.add_child(ctrl)
-	admin_content.add_child(grid)
-	_cmd_silent("!wjdata settings")
-
-
-func _a_setcfg() -> void:
-	var sec := a_setsec.get_item_text(a_setsec.selected) if (is_instance_valid(a_setsec) and a_setsec.selected >= 0) else ""
-	var key := a_setkey.text.strip_edges()
-	var val := a_setval.text.strip_edges()
-	if sec == "" or key == "" or val == "":
-		_admin_msg("Fill section, key and value.")
-		return
-	_acmd("!set %s %s %s" % [sec, key, val])
-
-
-func _a_getcfg() -> void:
-	var sec := a_setsec.get_item_text(a_setsec.selected) if (is_instance_valid(a_setsec) and a_setsec.selected >= 0) else ""
-	var key := a_setkey.text.strip_edges()
-	if sec == "" or key == "":
-		_admin_msg("Pick a section and key.")
-		return
-	_acmd("!config %s %s" % [sec, key])
-
-
-func _build_admin_tab() -> void:
-	var hint := Label.new()
-	hint.text = "Controls whichever server you're on. Press F7 to jump here."
-	hint.add_theme_font_size_override("font_size", 11)
-	hint.add_theme_color_override("font_color", Color(XP_MUTED))
-	content.add_child(hint)
-
-	# Status + autopilot + round control
-	var r1 := HBoxContainer.new()
-	r1.add_theme_constant_override("separation", 6)
-	r1.add_child(_mk_btn("Status", _cmd.bind("!status"), 90))
-	r1.add_child(_mk_btn("Autopilot ON", _cmd.bind("!autopilot on"), 118))
-	r1.add_child(_mk_btn("Autopilot OFF", _cmd.bind("!autopilot off"), 118))
-	r1.add_child(_mk_btn("End Round", _cmd.bind("!endround"), 108))
-	content.add_child(r1)
-
-	# Map / mode dropdowns
-	var r2 := HBoxContainer.new()
-	r2.add_theme_constant_override("separation", 6)
-	map_opt = OptionButton.new()
-	map_opt.custom_minimum_size = Vector2(170, 32)
-	for n in _ref_names(Globals.level_references):
-		map_opt.add_item(n)
-	r2.add_child(map_opt)
-	r2.add_child(_mk_btn("Load Map", _set_from_opt.bind("!map", func(): return map_opt), 100))
-	mode_opt = OptionButton.new()
-	mode_opt.custom_minimum_size = Vector2(170, 32)
-	for n in _ref_names(Globals.gamemode_references):
-		mode_opt.add_item(n)
-	r2.add_child(mode_opt)
-	r2.add_child(_mk_btn("Set Mode", _set_from_opt.bind("!mode", func(): return mode_opt), 100))
-	content.add_child(r2)
-
-	# Announce
-	var r3 := HBoxContainer.new()
-	r3.add_theme_constant_override("separation", 6)
-	announce_field = _mk_field("message to broadcast", 300)
-	r3.add_child(announce_field)
-	r3.add_child(_mk_btn("Announce", _cmd_field.bind("!announce", func(): return announce_field), 110))
-	content.add_child(r3)
-
-	# Live player list - act on anyone in the lobby without typing names.
-	var phead := HBoxContainer.new()
-	phead.add_theme_constant_override("separation", 6)
-	var plabel := Label.new()
-	plabel.text = "PLAYERS"
-	plabel.add_theme_font_size_override("font_size", 12)
-	plabel.add_theme_color_override("font_color", Color(XP_TITLE))
-	plabel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	phead.add_child(plabel)
-	pl_title = _mk_field("title to give", 130)
-	phead.add_child(pl_title)
-	phead.add_child(_mk_btn("Refresh", _show_tab.bind("Admin"), 80))
-	content.add_child(phead)
-
-	# Shared timeout inputs used by each row's Timeout button.
-	var trow := HBoxContainer.new()
-	trow.add_theme_constant_override("separation", 6)
-	var tl := Label.new()
-	tl.text = "Timeout:"
-	tl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	trow.add_child(tl)
-	pl_mins = SpinBox.new()
-	pl_mins.min_value = 1
-	pl_mins.max_value = 1440
-	pl_mins.value = 5
-	pl_mins.suffix = "min"
-	pl_mins.custom_minimum_size = Vector2(110, 0)
-	trow.add_child(pl_mins)
-	pl_reason = _mk_field("reason (shown to player)", 260)
-	trow.add_child(pl_reason)
-	content.add_child(trow)
-
-	var inset := PanelContainer.new()
-	inset.add_theme_stylebox_override("panel", _sb(Color(XP_FIELD), 2, 1, Color(XP_BORDER), 10, 8))
-	var list := VBoxContainer.new()
-	list.add_theme_constant_override("separation", 5)
-	var players := _lobby_players()
-	if players.is_empty():
-		var none := Label.new()
-		none.text = "No players in the lobby."
-		none.add_theme_color_override("font_color", Color(XP_MUTED))
-		list.add_child(none)
-	for pair in players:
-		var pid: int = pair[0]
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 6)
-		var nm := Label.new()
-		nm.text = str(pair[1])
-		nm.custom_minimum_size = Vector2(190, 0)
-		nm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		row.add_child(nm)
-		row.add_child(_mk_btn("Kick", _cmd.bind("!kick %d" % pid), 54))
-		row.add_child(_mk_btn("Ban", _cmd.bind("!ban %d" % pid), 54))
-		row.add_child(_mk_btn("Title", _cmd_give_pid.bind(pid), 56))
-		row.add_child(_mk_btn("Timeout", _cmd_timeout_pid.bind(pid), 78))
-		list.add_child(row)
-	inset.add_child(list)
-	content.add_child(inset)
-
-	# Settings as named controls (toggles + steppers), populated from the server.
-	var shead := Label.new()
-	shead.text = "SETTINGS"
-	shead.add_theme_font_size_override("font_size", 12)
-	shead.add_theme_color_override("font_color", Color(XP_TITLE))
-	content.add_child(shead)
-	settings_controls.clear()
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 12)
-	grid.add_theme_constant_override("v_separation", 6)
-	for item in SETTINGS_SCHEMA:
-		var lab := Label.new()
-		lab.text = str(item.label)
-		lab.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		grid.add_child(lab)
-		var ctrl: Control
-		if item.type == "bool":
-			var cb := CheckBox.new()
-			cb.toggled.connect(_on_setting_bool.bind(str(item.sec), str(item.key)))
-			ctrl = cb
-		else:
-			var sb := SpinBox.new()
-			sb.min_value = item.min
-			sb.max_value = item.max
-			sb.step = item.step
-			sb.custom_minimum_size = Vector2(120, 0)
-			sb.value_changed.connect(_on_setting_num.bind(str(item.sec), str(item.key)))
-			ctrl = sb
-		settings_controls[str(item.sec) + "." + str(item.key)] = ctrl
-		grid.add_child(ctrl)
-	content.add_child(grid)
-	# Pull current values so the controls show real state.
-	_cmd_silent("!wjdata settings")
-
-
 func _lobby_players() -> Array:
 	var out: Array = []
 	var lobby: int = Network.lobby_id
@@ -2202,109 +676,6 @@ func _ref_names(refs) -> Array:
 	return out
 
 
-func _set_from_opt(prefix: String, getter: Callable) -> void:
-	var opt = getter.call()
-	if not is_instance_valid(opt) or opt.selected < 0:
-		return
-	_cmd("%s %s" % [prefix, opt.get_item_text(opt.selected)])
-
-
-func _cmd_silent(command: String) -> void:
-	var me = Globals.get_player_by_id(Network.steam_id)
-	if me != null and me.comms_center != null and me.comms_center.current_comms_device != null:
-		Network.send(1, me.comms_center.current_comms_device, "RPC_parse_text", [command], Network.CHANNEL.COMMUNICATION)
-
-
-func _on_setting_bool(pressed: bool, sec: String, key: String) -> void:
-	if settings_loading:
-		return
-	_acmd("!set %s %s %s" % [sec, key, "true" if pressed else "false"])
-
-
-func _on_setting_num(value: float, sec: String, key: String) -> void:
-	if settings_loading:
-		return
-	_acmd("!set %s %s %d" % [sec, key, int(value)])
-
-
-func _apply_settings(d: Dictionary) -> void:
-	settings_loading = true
-	for skey in settings_controls:
-		if not d.has(skey):
-			continue
-		var c = settings_controls[skey]
-		if not is_instance_valid(c):
-			continue
-		var raw := str(d[skey])
-		if c is CheckBox:
-			c.button_pressed = raw == "true"
-		elif c is SpinBox:
-			c.value = float(raw.to_int())
-	settings_loading = false
-
-
-# --- Structured data from the host (WJD channel) -----------------------------
-
-func _handle_wjd(raw: String) -> void:
-	var parts := raw.split("|", false)
-	if parts.size() < 2:
-		return
-	var d := {}
-	for i in range(2, parts.size()):
-		var kv := str(parts[i]).split("=", true, 1)
-		if kv.size() == 2:
-			d[kv[0]] = kv[1]
-	match str(parts[1]):
-		"stats":
-			my_stats = d
-			my_is_admin = (str(d.get("role", "")) == "admin")
-			if current_tab == "Level":
-				_render_level(d)
-			if d.has("coins") and str(d["coins"]).is_valid_int():
-				_set_coins(int(d["coins"]))
-			if d.has("owned"):
-				owned_set = {}
-				for nm in str(d["owned"]).split(",", false):
-					owned_set[str(nm).strip_edges()] = true
-				if current_tab == "Colours" and is_instance_valid(shop_action):
-					_shop_select(shop_sel)
-			if d.has("titles"):
-				owned_titles_set = {}
-				for nm in str(d["titles"]).split(",", false):
-					owned_titles_set[str(nm).strip_edges()] = true
-				if current_tab == "Titles" and is_instance_valid(title_action):
-					_title_select(title_sel)
-			if current_tab == "Inventory":
-				_inv_refresh()
-			_render_stats(d)
-		"settings":
-			_apply_settings(d)
-		"queue":
-			_handle_queue(d)
-
-
-func _handle_queue(d: Dictionary) -> void:
-	queue_last = 0.0
-	if not is_instance_valid(queue_banner):
-		return
-	if str(d.get("in", "false")) == "true":
-		queue_banner_label.text = "You're in! Pick a team."
-		queue_banner_label.add_theme_color_override("font_color", Color(0.4, 1.0, 0.5))
-		queue_banner.visible = true
-		queue_hide_t = 4.0
-	else:
-		var pos := int(d.get("pos", 0))
-		var ahead := int(d.get("ahead", 0))
-		queue_banner_label.text = "In queue: #%d   (%d ahead)   VIPs skip the line" % [pos, ahead]
-		queue_banner_label.add_theme_color_override("font_color", Color.WHITE)
-		queue_banner.visible = true
-		queue_hide_t = 0.0
-
-
-# --- Inventory tab -----------------------------------------------------------
-# One place to equip/unequip everything the player owns (colours + titles),
-# instead of hunting through the shop carousels.
-
 func _base_spec(s: String) -> String:
 	# Strip the @speed and |outline modifiers so it matches a shop base spec.
 	var out := s
@@ -2317,1026 +688,11 @@ func _base_spec(s: String) -> String:
 	return out.strip_edges()
 
 
-func _spec_swatch(spec: String) -> Color:
-	var rx := RegEx.new()
-	rx.compile("[0-9a-fA-F]{6}")
-	var r := rx.search(spec)
-	if r != null:
-		return Color("#" + r.get_string())
-	return Color(XP_TITLE)
-
-
-func _inv_section_label(txt: String) -> Label:
-	var l := Label.new()
-	l.text = txt
-	l.add_theme_font_size_override("font_size", 15)
-	l.add_theme_color_override("font_color", Color(GOLD))
-	return l
-
-
-func _inv_flow() -> HFlowContainer:
-	var f := HFlowContainer.new()
-	f.add_theme_constant_override("h_separation", 6)
-	f.add_theme_constant_override("v_separation", 6)
-	return f
-
-
-func _inv_note(txt: String) -> Label:
-	var l := Label.new()
-	l.text = txt
-	l.add_theme_font_size_override("font_size", 12)
-	l.add_theme_color_override("font_color", Color(XP_MUTED))
-	return l
-
-
-func _inv_chip(label: String, accent: Color, equipped: bool, cb: Callable) -> Button:
-	var b := Button.new()
-	b.text = ("\u2713 " + label) if equipped else label
-	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(0, 34)
-	b.add_theme_font_size_override("font_size", 13)
-	var border: Color = Color(GOLD) if equipped else accent
-	var bg := Color(accent.r, accent.g, accent.b, 0.18)
-	b.add_theme_stylebox_override("normal", _sb(bg, 8, (2 if equipped else 1), border, 12, 7))
-	b.add_theme_stylebox_override("hover", _sb(Color(accent.r, accent.g, accent.b, 0.32), 8, 2, border, 12, 7))
-	b.add_theme_stylebox_override("pressed", _sb(bg, 8, 2, border, 12, 7))
-	b.add_theme_color_override("font_color", Color(XP_TEXT))
-	if equipped:
-		b.disabled = true
-	else:
-		b.pressed.connect(cb)
-	return b
-
-
-func _build_inventory_tab() -> void:
-	if not is_instance_valid(content):
-		return
-	var head := Label.new()
-	head.text = "Inventory"
-	head.add_theme_font_size_override("font_size", 22)
-	head.add_theme_color_override("font_color", Color(XP_TITLE))
-	content.add_child(head)
-	var sub := Label.new()
-	sub.text = "Equip or remove anything you own. Buy more in the Colours and Titles tabs."
-	sub.add_theme_font_size_override("font_size", 12)
-	sub.add_theme_color_override("font_color", Color(XP_MUTED))
-	content.add_child(sub)
-
-	content.add_child(_inv_section_label("Name colours"))
-	var cflow := _inv_flow()
-	cflow.add_child(_inv_chip("Default", Color(XP_MUTED), _inv_eq_color == "", _inv_clear_color))
-	var any_col := false
-	for c in _all_colors():
-		var cname: String = str(c[0])
-		if not owned_set.has(cname):
-			continue
-		any_col = true
-		var spec: String = str(c[1])
-		cflow.add_child(_inv_chip(cname, _spec_swatch(spec), _inv_eq_color == spec, _inv_equip_color.bind(cname, spec)))
-	if not any_col:
-		cflow.add_child(_inv_note("No colours yet - unlock them by levelling or buy them in Colours."))
-	content.add_child(cflow)
-
-	content.add_child(HSeparator.new())
-
-	content.add_child(_inv_section_label("Titles"))
-	var tflow := _inv_flow()
-	tflow.add_child(_inv_chip("No title", Color(XP_MUTED), _inv_eq_title == "", _inv_clear_title))
-	if owned_titles_set.is_empty():
-		tflow.add_child(_inv_note("No titles yet - earn them from achievements and levels, or buy them in Titles."))
-	else:
-		for key in owned_titles_set.keys():
-			var disp: String = _title_disp(str(key))
-			tflow.add_child(_inv_chip(disp, Color(XP_TITLE), _inv_eq_title == disp, _inv_equip_title.bind(str(key))))
-	content.add_child(tflow)
-
-
-func _inv_refresh() -> void:
-	if current_tab == "Inventory" and is_instance_valid(content):
-		_clear_content()
-		_build_inventory_tab()
-
-
-func _inv_equip_color(cname: String, spec: String) -> void:
-	_cmd_silent("!color %s" % cname)
-	_inv_eq_color = spec
-	_tip("Equipped %s." % cname)
-	_inv_refresh()
-
-
-func _inv_clear_color() -> void:
-	_cmd_silent("!color clear")
-	_inv_eq_color = ""
-	_tip("Name colour removed.")
-	_inv_refresh()
-
-
-func _inv_equip_title(key: String) -> void:
-	_cmd_silent("!title %s" % key)
-	_inv_eq_title = _title_disp(key)
-	_tip("Equipped [%s]." % _title_disp(key))
-	_inv_refresh()
-
-
-func _inv_clear_title() -> void:
-	_cmd_silent("!title clear")
-	_inv_eq_title = ""
-	_tip("Title removed.")
-	_inv_refresh()
-
-
-func _reward_color(label: String) -> Color:
-	# Battle-pass card swatch, tinted by what the reward is.
-	var l := label.to_lower()
-	if "coins" in l:
-		return Color("f2c94c")
-	if "animated" in l:
-		return Color("c04cf2")
-	if "title" in l:
-		return Color("6fa8ff")
-	if "lime" in l:
-		return Color("8bff3f")
-	if "cyan" in l:
-		return Color("3fe0ff")
-	if "crimson" in l:
-		return Color("e23f5a")
-	if "gold" in l:
-		return Color("f2c94c")
-	if "emerald" in l:
-		return Color("2fd37a")
-	return Color(XP_TITLE)
-
-
-func _apply_level_scroll() -> void:
-	# Centre the strip on the player's current progress once it has laid out.
-	if is_instance_valid(level_track_scroll):
-		level_track_scroll.scroll_horizontal = int(_level_scroll_to)
-
-
-func _render_level(d: Dictionary) -> void:
-	if not is_instance_valid(level_view):
-		return
-	for c in level_view.get_children():
-		c.queue_free()
-	var lvl: int = str(d.get("lvl", "1")).to_int()
-	var xp: int = str(d.get("xp", "0")).to_int()
-
-	var h := Label.new()
-	h.text = "Level %d" % lvl
-	h.add_theme_font_size_override("font_size", 30)
-	h.add_theme_color_override("font_color", Color(XP_TITLE))
-	level_view.add_child(h)
-
-	var cur_base := _xp_total_for(lvl)
-	var next_req := _xp_total_for(lvl + 1)
-	var into := xp - cur_base
-	var span: int = max(1, next_req - cur_base)
-	var bar := ProgressBar.new()
-	bar.min_value = 0
-	bar.max_value = span
-	bar.value = clampi(into, 0, span)
-	bar.show_percentage = false
-	bar.custom_minimum_size = Vector2(0, 20)
-	level_view.add_child(bar)
-	var sub := Label.new()
-	sub.text = "%d / %d XP  —  %d to level %d" % [into, span, max(0, span - into), lvl + 1]
-	sub.add_theme_color_override("font_color", Color(XP_MUTED))
-	level_view.add_child(sub)
-
-	level_view.add_child(HSeparator.new())
-	var th := Label.new()
-	th.text = "Battle pass \u2014 level rewards"
-	th.add_theme_font_size_override("font_size", 16)
-	th.add_theme_color_override("font_color", Color(GOLD))
-	level_view.add_child(th)
-	var thint := Label.new()
-	thint.text = "Scroll sideways to browse. Gold = unlocked."
-	thint.add_theme_font_size_override("font_size", 11)
-	thint.add_theme_color_override("font_color", Color(XP_MUTED))
-	level_view.add_child(thint)
-
-	var hscroll := ScrollContainer.new()
-	hscroll.custom_minimum_size = Vector2(0, 168)
-	hscroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	hscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	var strip := HBoxContainer.new()
-	strip.add_theme_constant_override("separation", 8)
-	var card_w := 124.0
-	var gap := 8.0
-	var cur_x := 0.0
-	var idx := 0
-	for u in LEVEL_TRACK:
-		var ul: int = int(u[0])
-		var unlocked := lvl >= ul
-		var is_next := (not unlocked) and (idx == 0 or lvl >= int(LEVEL_TRACK[idx - 1][0]))
-		var border: Color = Color(GOLD) if unlocked else (Color(XP_TITLE) if is_next else Color(XP_BORDER))
-		var card := PanelContainer.new()
-		card.custom_minimum_size = Vector2(card_w, 0)
-		card.add_theme_stylebox_override("panel", _sb(Color(XP_FIELD), 10, (2 if (unlocked or is_next) else 1), border, 12, 12))
-		var cv := VBoxContainer.new()
-		cv.add_theme_constant_override("separation", 6)
-		var lvl_lbl := Label.new()
-		lvl_lbl.text = "LV %d" % ul
-		lvl_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		lvl_lbl.add_theme_font_size_override("font_size", 15)
-		lvl_lbl.add_theme_color_override("font_color", Color(GOLD) if unlocked else (Color(XP_TITLE) if is_next else Color(XP_MUTED)))
-		cv.add_child(lvl_lbl)
-		var swrap := CenterContainer.new()
-		var sw := ColorRect.new()
-		sw.color = _reward_color(str(u[1]))
-		if not unlocked:
-			sw.color.a = 0.5
-		sw.custom_minimum_size = Vector2(30, 30)
-		swrap.add_child(sw)
-		cv.add_child(swrap)
-		var rlbl := Label.new()
-		rlbl.text = str(u[1])
-		rlbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		rlbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		rlbl.custom_minimum_size = Vector2(card_w - 20, 34)
-		rlbl.add_theme_font_size_override("font_size", 12)
-		rlbl.add_theme_color_override("font_color", Color(XP_TEXT) if unlocked else Color(XP_MUTED))
-		cv.add_child(rlbl)
-		var st := Label.new()
-		st.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		st.add_theme_font_size_override("font_size", 11)
-		if unlocked:
-			st.text = "\u2713 UNLOCKED"
-			st.add_theme_color_override("font_color", Color(0.45, 0.9, 0.55))
-		elif is_next:
-			st.text = "NEXT"
-			st.add_theme_color_override("font_color", Color(XP_TITLE))
-		else:
-			st.text = "LOCKED"
-			st.add_theme_color_override("font_color", Color(XP_MUTED))
-		cv.add_child(st)
-		card.add_child(cv)
-		strip.add_child(card)
-		if unlocked or is_next:
-			cur_x = (card_w + gap) * idx
-		idx += 1
-	hscroll.add_child(strip)
-	level_view.add_child(hscroll)
-	level_track_scroll = hscroll
-	_level_scroll_to = maxf(0.0, cur_x - 70.0)
-	_apply_level_scroll.call_deferred()
-
-
-func _render_stats(d: Dictionary) -> void:
-	if not is_instance_valid(stats_view):
-		return
-	for c in stats_view.get_children():
-		c.queue_free()
-	# Header: name, level, rank
-	var hdr := HBoxContainer.new()
-	hdr.add_theme_constant_override("separation", 10)
-	var nm := Label.new()
-	nm.text = str(d.get("name", "?"))
-	nm.add_theme_font_size_override("font_size", 18)
-	nm.add_theme_color_override("font_color", Color(XP_TITLE))
-	hdr.add_child(nm)
-	var rk := Label.new()
-	rk.text = "Rank #" + str(d.get("rank", "?"))
-	rk.add_theme_font_size_override("font_size", 12)
-	rk.add_theme_color_override("font_color", Color(XP_MUTED))
-	rk.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	hdr.add_child(rk)
-	stats_view.add_child(hdr)
-	# Tile grid
-	var grid := GridContainer.new()
-	grid.columns = 4
-	grid.add_theme_constant_override("h_separation", 6)
-	grid.add_theme_constant_override("v_separation", 6)
-	for pair in [["Kills", "kills"], ["Deaths", "deaths"], ["Assists", "assists"], ["Arrests", "arrests"],
-			["Score", "score"], ["Playtime", "time"], ["Fatal Damage", "fatal"],
-			["Coins", "coins"], ["Rounds", "rounds"], ["Wins", "wins"], ["MVPs", "mvps"]]:
-		grid.add_child(_stat_tile(pair[0], str(d.get(pair[1], "0"))))
-	stats_view.add_child(grid)
-
-
-func _stat_tile(label: String, value: String) -> Control:
-	var box := PanelContainer.new()
-	box.add_theme_stylebox_override("panel", _sb(Color(XP_FIELD), 3, 1, Color(XP_BORDER), 8, 7))
-	box.custom_minimum_size = Vector2(122, 0)
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 1)
-	var val := Label.new()
-	val.text = value
-	val.add_theme_font_size_override("font_size", 17)
-	val.add_theme_color_override("font_color", Color(XP_TITLE))
-	val.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(val)
-	var lab := Label.new()
-	lab.text = label.to_upper()
-	lab.add_theme_font_size_override("font_size", 10)
-	lab.add_theme_color_override("font_color", Color(XP_MUTED))
-	lab.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(lab)
-	box.add_child(v)
-	return box
-
-
-func _cmd_give_pid(pid: int) -> void:
-	var t := ""
-	if is_instance_valid(pl_title):
-		t = pl_title.text.strip_edges()
-	if t == "":
-		_show_output()
-		output.text = "[color=#ff6666]Type a title in the box first.[/color]\n"
-		return
-	_cmd("!givetitle %d %s" % [pid, t])
-
-
-func _cmd_timeout_pid(pid: int) -> void:
-	var m := 5
-	if is_instance_valid(pl_mins):
-		m = int(pl_mins.value)
-	var r := "timed out"
-	if is_instance_valid(pl_reason) and pl_reason.text.strip_edges() != "":
-		r = pl_reason.text.strip_edges()
-	_cmd("!timeout %d %d %s" % [pid, m, r])
-
-
-func _shop_section(heading: String, items: Array, kind: String) -> VBoxContainer:
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 4)
-	var h := Label.new()
-	h.text = heading.to_upper()
-	h.add_theme_font_size_override("font_size", 12)
-	h.add_theme_color_override("font_color", Color(XP_TITLE))
-	box.add_child(h)
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(0, 96 if items.size() <= 8 else 120)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	var list := VBoxContainer.new()
-	list.add_theme_constant_override("separation", 4)
-	for item in items:
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 10)
-		if kind == "color":
-			var sw := ColorRect.new()
-			sw.custom_minimum_size = Vector2(22, 22)
-			sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			if COLOR_HEX.has(item):
-				sw.color = Color(str(COLOR_HEX[item]))
-			else:
-				# Animated entry - show a representative snapshot of its colour.
-				sw.color = _anim_color(_anim_spec_for(item))
-			row.add_child(sw)
-		var nm := Label.new()
-		nm.text = item
-		nm.custom_minimum_size = Vector2(100, 0)
-		nm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		var spec := ""
-		if kind == "color":
-			spec = str(COLOR_HEX[item]) if COLOR_HEX.has(item) else _anim_spec_for(item)
-			_preview_label(nm, spec)
-		row.add_child(nm)
-		if kind == "color":
-			row.add_child(_mk_btn("Preview", _preview_cos.bind("color", spec, item), 76))
-		else:
-			row.add_child(_mk_btn("Preview", _preview_cos.bind("title", _title_disp(item), item), 76))
-		row.add_child(_mk_btn("Buy", _cmd.bind("!buy %s" % item), 56))
-		row.add_child(_mk_btn("Equip", _cmd.bind("!%s %s" % [kind, item]), 60))
-		list.add_child(row)
-	scroll.add_child(list)
-	box.add_child(scroll)
-	return box
-
-
-func _preview_label(lbl: Label, spec: String) -> void:
-	if _has_spec(spec):
-		lbl.add_theme_color_override("font_color", _anim_color(spec))
-		if _is_anim(spec):
-			lbl.set_meta("st_spec", spec)
-			shop_anim.append(lbl)
-
-
-func _animate_shop() -> void:
-	var live: Array = []
-	for node in shop_anim:
-		if not is_instance_valid(node):
-			continue
-		live.append(node)
-		var col := _anim_color(str(node.get_meta("st_spec", "")))
-		if node is ColorRect:
-			node.color = col
-		else:
-			node.add_theme_color_override("font_color", col)
-	shop_anim = live
-
-
-func _all_colors() -> Array:
-	var out: Array = []
-	for tier in COLOR_SHOP:
-		for pair in tier[1]:
-			out.append([str(pair[0]), str(pair[1]), str(tier[0])])
-	return out
-
-
-func _build_color_carousel() -> void:
-	var me_name: String = Steam.getFriendPersonaName(Network.steam_id)
-
-	# Big centre preview of the player's name.
-	var stage := PanelContainer.new()
-	stage.add_theme_stylebox_override("panel", _sb(Color(XP_FIELD), 8, 1, Color(XP_BORDER), 20, 18))
-	var sv := VBoxContainer.new()
-	sv.add_theme_constant_override("separation", 8)
-	shop_big = Label.new()
-	shop_big.text = me_name if me_name != "" else "You"
-	var big_ls := LabelSettings.new()
-	big_ls.font_size = 34
-	shop_big.label_settings = big_ls
-	shop_big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sv.add_child(shop_big)
-	shop_info = Label.new()
-	shop_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	shop_info.add_theme_color_override("font_color", Color(XP_MUTED))
-	sv.add_child(shop_info)
-	var arow := HBoxContainer.new()
-	arow.alignment = BoxContainer.ALIGNMENT_CENTER
-	arow.add_theme_constant_override("separation", 10)
-	arow.add_child(_mk_btn("<", _shop_step.bind(-1), 44))
-	shop_action = _mk_btn("Equip", _shop_action_pressed, 150)
-	arow.add_child(shop_action)
-	arow.add_child(_mk_btn(">", _shop_step.bind(1), 44))
-	sv.add_child(arow)
-	stage.add_child(sv)
-	content.add_child(stage)
-
-	# Horizontal swatch strip.
-	var strip_scroll := ScrollContainer.new()
-	strip_scroll.custom_minimum_size = Vector2(0, 58)
-	strip_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	shop_strip = HBoxContainer.new()
-	shop_strip.add_theme_constant_override("separation", 6)
-	strip_scroll.add_child(shop_strip)
-	content.add_child(strip_scroll)
-
-	# Animation-speed control for the player's own name colour.
-	my_color_speed = float(_spec_parts(_color_for(Network.steam_id)).get("speed", 1.0))
-	var speed_row := HBoxContainer.new()
-	speed_row.add_theme_constant_override("separation", 8)
-	var slab := Label.new()
-	slab.text = "Anim speed"
-	slab.add_theme_color_override("font_color", Color(XP_MUTED))
-	speed_row.add_child(slab)
-	var slider := HSlider.new()
-	slider.min_value = 0.25
-	slider.max_value = 4.0
-	slider.step = 0.25
-	slider.value = clampf(my_color_speed, 0.25, 4.0)
-	slider.custom_minimum_size = Vector2(170, 0)
-	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	slider.value_changed.connect(_on_shop_speed_preview)
-	slider.drag_ended.connect(_on_shop_speed_commit)
-	shop_speed_slider = slider
-	speed_row.add_child(slider)
-	shop_speed_label = Label.new()
-	shop_speed_label.text = "%.2fx" % my_color_speed
-	shop_speed_label.custom_minimum_size = Vector2(52, 0)
-	speed_row.add_child(shop_speed_label)
-	speed_row.add_child(_mk_btn("Reset", _on_shop_speed_reset, 62))
-	content.add_child(speed_row)
-
-	shop_swatches = []
-	var all := _all_colors()
-	for i in range(all.size()):
-		var spec: String = all[i][1]
-		var frame := PanelContainer.new()
-		frame.add_theme_stylebox_override("panel", _sb(Color(0, 0, 0, 0), 5, 3, Color(0, 0, 0, 0), 2, 2))
-		var sw := ColorRect.new()
-		sw.custom_minimum_size = Vector2(42, 42)
-		sw.color = _anim_color(spec)
-		sw.mouse_filter = Control.MOUSE_FILTER_STOP
-		var idx := i
-		sw.gui_input.connect(func(e): if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT: _shop_select(idx))
-		if _is_anim(spec):
-			sw.set_meta("st_spec", spec)
-			shop_anim.append(sw)
-		frame.add_child(sw)
-		shop_strip.add_child(frame)
-		shop_swatches.append(frame)
-
-	shop_sel = clampi(shop_sel, 0, maxi(0, all.size() - 1))
-	_shop_select(shop_sel)
-
-	# Always shown; greyed out and disabled for players below VIP++.
-	_build_custom_section()
-
-
-func _my_vip_tier() -> int:
-	if _am_admin():
-		return 3
-	return int(_entry_for(Network.steam_id).get("vt", 0))
-
-
-func _build_custom_section() -> void:
-	var locked := _my_vip_tier() < 3
-	content.add_child(HSeparator.new())
-	var hdr := Label.new()
-	hdr.text = "VIP++ Custom" + ("  —  locked" if locked else "")
-	hdr.add_theme_color_override("font_color", Color(XP_MUTED) if locked else Color(GOLD))
-	hdr.add_theme_font_size_override("font_size", 16)
-	content.add_child(hdr)
-	if locked:
-		var note := Label.new()
-		note.text = "Unlock custom tags and fully custom colours, animations and outlines with VIP++."
-		note.add_theme_color_override("font_color", Color(XP_MUTED))
-		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		note.custom_minimum_size = Vector2(520, 0)
-		content.add_child(note)
-
-	# Custom tag.
-	var trow := HBoxContainer.new()
-	trow.add_theme_constant_override("separation", 8)
-	var tl := Label.new()
-	tl.text = "Tag"
-	tl.custom_minimum_size = Vector2(60, 0)
-	trow.add_child(tl)
-	custom_tag_field = _mk_field("your custom tag (max 20)", 210)
-	trow.add_child(custom_tag_field)
-	trow.add_child(_mk_btn("Set tag", _apply_custom_tag, 78))
-	trow.add_child(_mk_btn("Clear", func(): _cmd_silent("!tag clear"); _tip("Tag cleared."), 58))
-	content.add_child(trow)
-
-	# Colour style.
-	var tyrow := HBoxContainer.new()
-	tyrow.add_theme_constant_override("separation", 8)
-	var tyl := Label.new()
-	tyl.text = "Style"
-	tyl.custom_minimum_size = Vector2(60, 0)
-	tyrow.add_child(tyl)
-	custom_type_opt = OptionButton.new()
-	custom_type_opt.add_item("Solid")
-	custom_type_opt.add_item("Rainbow")
-	custom_type_opt.add_item("Cycle")
-	custom_type_opt.add_item("Strobe")
-	custom_type_opt.custom_minimum_size = Vector2(150, 0)
-	custom_type_opt.item_selected.connect(_on_custom_type)
-	tyrow.add_child(custom_type_opt)
-	custom_glow = CheckBox.new()
-	custom_glow.text = "Glow"
-	tyrow.add_child(custom_glow)
-	custom_fast = CheckBox.new()
-	custom_fast.text = "Fast"
-	tyrow.add_child(custom_fast)
-	content.add_child(tyrow)
-
-	# Colour pickers.
-	var crow := HBoxContainer.new()
-	crow.add_theme_constant_override("separation", 8)
-	var cl := Label.new()
-	cl.text = "Colours"
-	cl.custom_minimum_size = Vector2(60, 0)
-	crow.add_child(cl)
-	custom_c1 = ColorPickerButton.new()
-	custom_c1.color = Color(1, 0.5, 0.1)
-	custom_c1.edit_alpha = false
-	custom_c1.custom_minimum_size = Vector2(68, 28)
-	crow.add_child(custom_c1)
-	custom_c2 = ColorPickerButton.new()
-	custom_c2.color = Color(0.2, 0.4, 1)
-	custom_c2.edit_alpha = false
-	custom_c2.custom_minimum_size = Vector2(68, 28)
-	crow.add_child(custom_c2)
-	custom_c3_on = CheckBox.new()
-	custom_c3_on.text = "3rd"
-	crow.add_child(custom_c3_on)
-	custom_c3 = ColorPickerButton.new()
-	custom_c3.color = Color(0.2, 1, 0.4)
-	custom_c3.edit_alpha = false
-	custom_c3.custom_minimum_size = Vector2(68, 28)
-	crow.add_child(custom_c3)
-	content.add_child(crow)
-
-	# Outline.
-	var orow := HBoxContainer.new()
-	orow.add_theme_constant_override("separation", 8)
-	custom_outline_on = CheckBox.new()
-	custom_outline_on.text = "Outline"
-	orow.add_child(custom_outline_on)
-	custom_outline_size = SpinBox.new()
-	custom_outline_size.min_value = 0
-	custom_outline_size.max_value = 12
-	custom_outline_size.value = 4
-	custom_outline_size.custom_minimum_size = Vector2(68, 0)
-	orow.add_child(custom_outline_size)
-	custom_outline_col = ColorPickerButton.new()
-	custom_outline_col.color = Color.BLACK
-	custom_outline_col.edit_alpha = false
-	custom_outline_col.custom_minimum_size = Vector2(68, 28)
-	orow.add_child(custom_outline_col)
-	content.add_child(orow)
-
-	var arow := HBoxContainer.new()
-	arow.add_theme_constant_override("separation", 8)
-	arow.add_child(_mk_btn("Preview", _preview_custom_color, 88))
-	arow.add_child(_mk_btn("Apply colour", _apply_custom_color, 118))
-	arow.add_child(_mk_btn("Clear", func(): _cmd_silent("!customcolor clear"); _tip("Custom colour cleared."), 58))
-	content.add_child(arow)
-
-	if locked:
-		for c in [custom_tag_field, custom_type_opt, custom_glow, custom_fast, custom_c1,
-				custom_c2, custom_c3, custom_c3_on, custom_outline_on, custom_outline_size, custom_outline_col]:
-			if is_instance_valid(c):
-				if c is LineEdit or c is SpinBox:
-					c.editable = false
-				else:
-					c.disabled = true
-		for b in (trow.get_children() + arow.get_children()):
-			if b is Button:
-				b.disabled = true
-
-	_on_custom_type(0)
-
-
-func _on_custom_type(idx: int) -> void:
-	var multi := idx == 2 or idx == 3
-	if is_instance_valid(custom_c1):
-		custom_c1.visible = idx != 1
-	if is_instance_valid(custom_c2):
-		custom_c2.visible = multi
-	if is_instance_valid(custom_c3_on):
-		custom_c3_on.visible = multi
-	if is_instance_valid(custom_c3):
-		custom_c3.visible = multi
-	if is_instance_valid(custom_fast):
-		custom_fast.disabled = (idx == 0)
-
-
-func _build_custom_spec() -> String:
-	var t: int = custom_type_opt.selected
-	var base := ""
-	if t == 0:
-		base = custom_c1.color.to_html(false)
-	elif t == 1:
-		base = "rainbow"
-	else:
-		var kind := "cycle:" if t == 2 else "strobe:"
-		var cols: Array = [custom_c1.color.to_html(false), custom_c2.color.to_html(false)]
-		if custom_c3_on.button_pressed:
-			cols.append(custom_c3.color.to_html(false))
-		base = kind + ",".join(PackedStringArray(cols))
-	var spec := base
-	if t != 0 and custom_fast.button_pressed:
-		spec += ":fast"
-	if custom_glow.button_pressed:
-		spec = "glow " + spec
-	if custom_outline_on.button_pressed:
-		spec += "|o%d,%s" % [int(custom_outline_size.value), custom_outline_col.color.to_html(false)]
-	return spec
-
-
-func _preview_custom_color() -> void:
-	if not is_instance_valid(shop_big):
-		return
-	var spec := _with_speed(_build_custom_spec())
-	shop_big.set_meta("st_spec", spec)
-	_tint_label(shop_big, spec)
-
-
-func _apply_custom_color() -> void:
-	_cmd_silent("!customcolor %s" % _build_custom_spec())
-	_preview_custom_color()
-	_tip("Custom colour applied.")
-
-
-func _apply_custom_tag() -> void:
-	var t: String = custom_tag_field.text.strip_edges() if is_instance_valid(custom_tag_field) else ""
-	if t == "":
-		_tip("Type a tag first.")
-		return
-	_cmd_silent("!tag %s" % t)
-	_tip("Tag set.")
-
-
-func _shop_step(dir: int) -> void:
-	var n := _all_colors().size()
-	if n == 0:
-		return
-	_shop_select((shop_sel + dir + n) % n)
-
-
-func _shop_select(idx: int) -> void:
-	var all := _all_colors()
-	if all.is_empty() or not is_instance_valid(shop_big):
-		return
-	shop_sel = clampi(idx, 0, all.size() - 1)
-	var c: Array = all[shop_sel]
-	var cname: String = c[0]
-	var spec: String = c[1]
-	# Live preview (full outline/glow via label_settings; animated in _process).
-	# Carry the player's chosen speed into the preview so it matches their name.
-	var pspec := _with_speed(spec)
-	shop_big.set_meta("st_spec", pspec)
-	_tint_label(shop_big, pspec)
-	var owned: bool = owned_set.has(cname)
-	var equipped: bool = _color_for(Network.steam_id) == spec
-	var state := "equipped" if equipped else ("owned" if owned else "locked")
-	shop_info.text = "%s  -  %s tier  (%s)" % [cname, str(c[2]).to_lower(), state]
-	if equipped:
-		shop_action.text = "Equipped"
-		shop_action.disabled = true
-	elif owned:
-		shop_action.text = "Equip"
-		shop_action.disabled = false
-	else:
-		shop_action.text = "Buy"
-		shop_action.disabled = false
-	# Highlight the selected swatch.
-	for i in range(shop_swatches.size()):
-		var fr = shop_swatches[i]
-		if is_instance_valid(fr):
-			var on := i == shop_sel
-			fr.add_theme_stylebox_override("panel", _sb(Color(0, 0, 0, 0), 5, 3 if on else 0, Color(XP_TITLE) if on else Color(0, 0, 0, 0), 2, 2))
-	# Keep the selected swatch in view.
-	var strip_scroll = shop_strip.get_parent()
-	if strip_scroll is ScrollContainer and shop_sel < shop_swatches.size():
-		var fr = shop_swatches[shop_sel]
-		if is_instance_valid(fr):
-			strip_scroll.ensure_control_visible(fr)
-
-
 func _with_speed(spec: String) -> String:
 	if my_color_speed != 1.0 and _is_anim(spec):
 		return spec + "@%.3f" % my_color_speed
 	return spec
 
-
-func _on_shop_speed_preview(v: float) -> void:
-	my_color_speed = v
-	if is_instance_valid(shop_speed_label):
-		shop_speed_label.text = "%.2fx" % v
-	# Re-apply the preview spec so the big name animates at the new rate at once.
-	if is_instance_valid(shop_big):
-		_shop_select(shop_sel)
-
-
-func _on_shop_speed_commit(_changed: bool) -> void:
-	_cmd_silent("!colorspeed %.2f" % my_color_speed)
-	_tip("Name colour speed set to %.2fx." % my_color_speed)
-
-
-func _on_shop_speed_reset() -> void:
-	if is_instance_valid(shop_speed_slider):
-		shop_speed_slider.value = 1.0  # fires value_changed -> preview update
-	my_color_speed = 1.0
-	_cmd_silent("!colorspeed 1")
-	_tip("Name colour speed reset to normal.")
-
-
-func _shop_action_pressed() -> void:
-	var all := _all_colors()
-	if all.is_empty():
-		return
-	var cname: String = all[shop_sel][0]
-	if owned_set.has(cname):
-		_cmd_silent("!color %s" % cname)
-		_tip("Equipped %s." % cname)
-	else:
-		_cmd("!buy %s" % cname)
-	# Refresh ownership shortly after (host applies, then we re-poll).
-	if Network.lobby_id != 0:
-		_cmd_silent("!wjdata stats")
-
-
-func _title_clear() -> void:
-	_cmd_silent("!title clear")
-	_tip("Title cleared.")
-	if Network.lobby_id != 0:
-		_cmd_silent("!wjdata stats")
-
-
-func _build_titles_carousel() -> void:
-	var me_name: String = Steam.getFriendPersonaName(Network.steam_id)
-
-	var stage := PanelContainer.new()
-	stage.add_theme_stylebox_override("panel", _sb(Color(XP_FIELD), 8, 1, Color(XP_BORDER), 20, 18))
-	var sv := VBoxContainer.new()
-	sv.add_theme_constant_override("separation", 8)
-	title_big = Label.new()
-	var big_ls := LabelSettings.new()
-	big_ls.font_size = 28
-	big_ls.font_color = Color(XP_TITLE)
-	title_big.label_settings = big_ls
-	title_big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sv.add_child(title_big)
-	title_info = Label.new()
-	title_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title_info.add_theme_color_override("font_color", Color(XP_MUTED))
-	sv.add_child(title_info)
-	var arow := HBoxContainer.new()
-	arow.alignment = BoxContainer.ALIGNMENT_CENTER
-	arow.add_theme_constant_override("separation", 10)
-	arow.add_child(_mk_btn("<", _title_step.bind(-1), 44))
-	title_action = _mk_btn("Equip", _title_action_pressed, 150)
-	arow.add_child(title_action)
-	arow.add_child(_mk_btn(">", _title_step.bind(1), 44))
-	sv.add_child(arow)
-	var clear_row := HBoxContainer.new()
-	clear_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	clear_row.add_child(_mk_btn("Wear no title", _title_clear, 150))
-	sv.add_child(clear_row)
-	stage.add_child(sv)
-	content.add_child(stage)
-
-	var strip_scroll := ScrollContainer.new()
-	strip_scroll.custom_minimum_size = Vector2(0, 50)
-	strip_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	title_strip = HBoxContainer.new()
-	title_strip.add_theme_constant_override("separation", 6)
-	strip_scroll.add_child(title_strip)
-	content.add_child(strip_scroll)
-
-	var note := Label.new()
-	note.text = "Earned titles (from achievements and levels) also appear here once unlocked."
-	note.add_theme_color_override("font_color", Color(XP_MUTED))
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	note.custom_minimum_size = Vector2(520, 0)
-	content.add_child(note)
-
-	title_chips = []
-	for i in range(TITLE_SHOP.size()):
-		var nm: String = str(TITLE_SHOP[i][0])
-		var chip := Button.new()
-		chip.text = _title_disp(nm)
-		chip.custom_minimum_size = Vector2(0, 38)
-		var idx := i
-		chip.pressed.connect(func(): _title_select(idx))
-		title_strip.add_child(chip)
-		title_chips.append(chip)
-
-	title_sel = clampi(title_sel, 0, maxi(0, TITLE_SHOP.size() - 1))
-	_title_select(title_sel)
-
-
-func _title_select(idx: int) -> void:
-	if TITLE_SHOP.is_empty() or not is_instance_valid(title_big):
-		return
-	title_sel = clampi(idx, 0, TITLE_SHOP.size() - 1)
-	var nm: String = str(TITLE_SHOP[title_sel][0])
-	var kind: String = str(TITLE_SHOP[title_sel][1])
-	var disp: String = _title_disp(nm)
-	var me_name: String = Steam.getFriendPersonaName(Network.steam_id)
-	title_big.text = "[%s] %s" % [disp, me_name if me_name != "" else "You"]
-	var owned: bool = owned_titles_set.has(nm)
-	var equipped: bool = _title_for(Network.steam_id) == disp
-	if equipped:
-		title_info.text = "%s  -  equipped" % disp
-		title_action.text = "Equipped"
-		title_action.disabled = true
-	elif owned:
-		title_info.text = "%s  -  owned" % disp
-		title_action.text = "Equip"
-		title_action.disabled = false
-	elif kind == "vip":
-		title_info.text = "%s  -  VIP exclusive" % disp
-		title_action.text = "VIP only"
-		title_action.disabled = true
-	else:
-		title_info.text = "%s  -  buy with coins" % disp
-		title_action.text = "Buy"
-		title_action.disabled = false
-	for i in range(title_chips.size()):
-		var ch = title_chips[i]
-		if is_instance_valid(ch):
-			if i == title_sel:
-				ch.add_theme_stylebox_override("normal", tab_active_sb)
-				ch.add_theme_color_override("font_color", Color.WHITE)
-			else:
-				ch.remove_theme_stylebox_override("normal")
-				ch.remove_theme_color_override("font_color")
-	var sp = title_strip.get_parent()
-	if sp is ScrollContainer and title_sel < title_chips.size():
-		var ch2 = title_chips[title_sel]
-		if is_instance_valid(ch2):
-			sp.ensure_control_visible(ch2)
-
-
-func _title_step(dir: int) -> void:
-	var n := TITLE_SHOP.size()
-	if n == 0:
-		return
-	_title_select((title_sel + dir + n) % n)
-
-
-func _title_action_pressed() -> void:
-	var nm: String = str(TITLE_SHOP[title_sel][0])
-	if owned_titles_set.has(nm):
-		_cmd_silent("!title %s" % nm)
-		_tip("Equipped [%s]." % _title_disp(nm))
-	else:
-		_cmd("!buy %s" % nm)
-	if Network.lobby_id != 0:
-		_cmd_silent("!wjdata stats")
-
-
-func _anim_spec_for(name: String) -> String:
-	# Mirror of the host's ANIM_COLORS (for the preview swatch only).
-	match name:
-		"rainbow": return "rainbow"
-		"fire": return "cycle:f44336,ff9800,ffeb3b"
-		"toxic": return "cycle:4caf50,cddc39,00e676"
-		"police": return "cycle:2196f3,ffffff,f44336"
-		"ice": return "cycle:00bcd4,ffffff,2196f3"
-		"candy": return "cycle:ec407a,e040fb,ab47bc"
-		"ghostly": return "cycle:9aa0aa,ffffff,5c6bc0"
-	return ""
-
-
-# --- Sending commands and capturing replies -----------------------------------
-
-func _cmd(command: String) -> void:
-	var me = Globals.get_player_by_id(Network.steam_id)
-	if me == null or me.comms_center == null or me.comms_center.current_comms_device == null:
-		_show_output()
-		output.text = "[color=#ff6666]Can't send right now (no active comms device).[/color]\n"
-		return
-	if is_instance_valid(output):
-		output.text = ""
-	capturing = true
-	capture_until = Time.get_ticks_msec() / 1000.0 + 2.5
-	Network.send(1, me.comms_center.current_comms_device, "RPC_parse_text", [command], Network.CHANNEL.COMMUNICATION)
-
-
-func _cmd_bet(command: String, suffix: String) -> void:
-	var amt := "50"
-	if is_instance_valid(amount_field) and amount_field.text.strip_edges().is_valid_int():
-		amt = amount_field.text.strip_edges()
-	_cmd(("%s %s %s" % [command, amt, suffix]).strip_edges())
-
-
-func _cmd_field(prefix: String, getter: Callable) -> void:
-	var field = getter.call()
-	var v := ""
-	if is_instance_valid(field):
-		v = field.text.strip_edges()
-	if v == "":
-		_show_output()
-		output.text = "[color=#ff6666]Enter a value first.[/color]\n"
-		return
-	_cmd("%s %s" % [prefix, v])
-
-
-func _cmd_two(prefix: String, g1: Callable, g2: Callable) -> void:
-	var f1 = g1.call()
-	var f2 = g2.call()
-	var a := ""
-	var b := ""
-	if is_instance_valid(f1):
-		a = f1.text.strip_edges()
-	if is_instance_valid(f2):
-		b = f2.text.strip_edges()
-	if a == "" or b == "":
-		_show_output()
-		output.text = "[color=#ff6666]Enter both a player and a title.[/color]\n"
-		return
-	_cmd("%s %s %s" % [prefix, a, b])
-
-
-func _cmd_three(prefix: String, g1: Callable, g2: Callable, g3: Callable) -> void:
-	var f1 = g1.call()
-	var f2 = g2.call()
-	var f3 = g3.call()
-	var a: String = f1.text.strip_edges() if is_instance_valid(f1) else ""
-	var b: String = f2.text.strip_edges() if is_instance_valid(f2) else ""
-	var c: String = f3.text.strip_edges() if is_instance_valid(f3) else ""
-	if a == "" or b == "" or c == "":
-		_show_output()
-		output.text = "[color=#ff6666]Fill in section, key and value.[/color]\n"
-		return
-	_cmd("%s %s %s %s" % [prefix, a, b, c])
-
-
-func _show_output() -> void:
-	if is_instance_valid(output_box):
-		var was := output_box.visible
-		output_box.visible = true
-		if not was:
-			output_box.modulate.a = 0.0
-			var tw := output_box.create_tween()
-			tw.tween_property(output_box, "modulate:a", 1.0, 0.15)
-
-
-func _hide_output() -> void:
-	if is_instance_valid(output_box):
-		output_box.visible = false
-	if is_instance_valid(output):
-		output.text = ""
-
-
-func _out_line(bb: String) -> void:
-	if capture_to_admin and is_instance_valid(admin_out):
-		admin_out.text += bb + "\n"
-		return
-	if is_instance_valid(output):
-		_show_output()
-		output.text += bb + "\n"
-
-
-# --- Data from the host -------------------------------------------------------
 
 func _pull_cosmetics() -> void:
 	if Network.lobby_id == 0:
@@ -3424,30 +780,6 @@ func _vip_for(id: int) -> bool:
 	return int(_entry_for(id).get("v", 0)) == 1
 
 
-func _am_admin() -> bool:
-	# Trust the direct stats whisper first (reliable), fall back to the cosmetics
-	# blob. Either being true means the host has confirmed us as an admin.
-	return my_is_admin or _role_for(Network.steam_id) == "Admin"
-
-
-func _update_admin_tab() -> void:
-	# Admin is now a standalone F7 window; keep its player list fresh while open.
-	if admin_open and admin_section == "Players":
-		_admin_refresh_players()
-	return
-	if not tab_buttons.has("Admin") or not is_instance_valid(tab_buttons["Admin"]):
-		return
-	var adm := _am_admin()
-	tab_buttons["Admin"].visible = adm
-	if not adm and current_tab == "Admin":
-		_show_tab("Stats")
-
-
-# --- Lobby badges -------------------------------------------------------------
-
-var _wj_joining := false
-var _wj_join_btn: Button = null
-
 func _on_node_added(n: Node) -> void:
 	if n is PlayerBadge:
 		badges.append(n)
@@ -3486,7 +818,7 @@ func _wj_inject_vip_scenario(gm) -> void:
 # big lobbies. Wrap it in a full-width horizontal ScrollContainer (wheel scrolls
 # it) with edge arrows when there are badges off-screen.
 func _wj_wrap_spectator_row(nav) -> void:
-	if not _is_wj_server():
+	if not on_wj():
 		return
 	if not is_instance_valid(nav) or not ("human_selection_hbox" in nav):
 		return
@@ -3574,10 +906,6 @@ func _wj_wrap_spectator_row(nav) -> void:
 	scroll.get_h_scroll_bar().changed.connect(update_arrows)
 	scroll.get_h_scroll_bar().value_changed.connect(func(_v: float) -> void: update_arrows.call())
 
-
-# --- Easy-join menu button ----------------------------------------------------
-# Overlays a "Join Wee Johns" button on the main menu. Clicking it asks Steam
-# for lobbies tagged wjserver=1 (set by the host mod) and joins the first one.
 
 func _inject_join_button(menu) -> void:
 	if not is_instance_valid(menu):
@@ -3690,11 +1018,6 @@ func _style_badges() -> void:
 	badges = live
 
 
-# --- In-world hover nametags --------------------------------------------------
-# When you look at a player the game shows human.following_dynamic_label (a
-# DynamicLabel). We tint its name Label to the player's colour and add a small
-# subtitle Label under it for their title / role (e.g. Admin).
-
 func _style_nametags() -> void:
 	for h in Globals.get_all_humans():
 		if not is_instance_valid(h):
@@ -3802,8 +1125,6 @@ func _update_subtitle(dl, name_lbl, id: int) -> void:
 		sub.position = Vector2(hbox.position.x, hbox.position.y + hbox.size.y - 4.0)
 
 
-# --- Chat prettifying / capture ----------------------------------------------
-
 func _hook_chat() -> void:
 	if is_instance_valid(hooked_vbox):
 		return
@@ -3815,68 +1136,6 @@ func _hook_chat() -> void:
 		return
 	hooked_vbox = vbox
 	vbox.child_entered_tree.connect(_on_chat_line)
-
-
-func _on_chat_line(node: Node) -> void:
-	if not (node is Label) or node.has_meta("spc"):
-		return
-	if not _is_wj_server():
-		return
-	var raw := str(node.text)
-	node.set_meta("spc", true)
-
-	# Structured data for the control panel - never shown in chat.
-	if raw.begins_with("WJD|"):
-		_handle_wjd(raw)
-		node.visible = false
-		return
-
-	# Hide other players' typed "!" commands, which broadcast as "Name : !cmd".
-	# Only player chat lines (those with the " : " name separator) are hidden -
-	# host replies and help are system messages with no separator, so lines like
-	# "!color <name> ..." in the help stay visible. Our own auto-commands no
-	# longer broadcast at all (v1.24.0 sends them to the host only).
-	var csep := raw.find(" : ")
-	if csep != -1 and raw.substr(csep + 3).strip_edges().begins_with("!"):
-		node.visible = false
-		return
-
-	# Private kill feed - route it to the overlay instead of chat.
-	var km := _rx_kill.search(raw)
-	if km:
-		_add_kill_feed(km.get_string(1), km.get_string(2), km.get_string(3))
-		node.visible = false
-		return
-
-	# Keep the title-bar balance live from any coin/gamble reply.
-	var bm := _rx_balance.search(raw)
-	if bm:
-		_set_coins(int(bm.get_string(1)))
-
-	# Route flip/slots replies into the Wallet's animated stage, not chat.
-	if wallet_pending and _consume_wallet_reply(raw):
-		node.visible = false
-		return
-
-	if capturing and Time.get_ticks_msec() / 1000.0 <= capture_until:
-		_out_line(_prettify(raw))
-		node.visible = false
-		return
-
-	node.visible = false
-	var rt := RichTextLabel.new()
-	rt.set_meta("spc", true)
-	rt.bbcode_enabled = true
-	rt.fit_content = true
-	rt.scroll_active = false
-	rt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	rt.text = _prettify(raw)
-	node.add_sibling(rt)
-	hooked_vbox.move_child(rt, node.get_index())
-	_register_anim_line(rt, raw)
-	var tw := rt.create_tween()
-	tw.tween_property(rt, "modulate:a", 0.0, 2.0).set_delay(5.0)
-	tw.tween_callback(rt.queue_free)
 
 
 func _add_kill_feed(attacker: String, victim: String, tally: String) -> void:
@@ -3946,8 +1205,4034 @@ func _esc(t: String) -> String:
 	return t.replace("[", "[lb]")
 
 
-func _tip(message: String) -> void:
-	var overlay = get_node_or_null("/root/Overlay")
-	if overlay and overlay.has_method("add_tip_to_queue"):
-		overlay.add_tip_to_queue(message)
-	print("[WeeJohnsServerPack] ", message)
+# =============================================================================
+# Look and sound of the menus
+# =============================================================================
+
+const LIGHT := {
+	"desk": "c9d6ee", "body": "ece9d8", "field": "ffffff", "line": "c9c5b2", "fline": "7f9db9", "text": "1a1a1a", "muted": "5b5b50",
+	"titletxt": "ffffff", "grptxt": "1f4fb0", "grpbody": "d6dff7", "navtxt": "1f4fb0", "navhov": "ffffff", "sel": "2f6bd8",
+	"btnline": "6b8199", "good": "1c7a2c", "bad": "b32020", "hover": "f8f6ec", "gold": "b97800", "track": "dcd8c8",
+	"title": ["3f8cf3", 0.0, "0a5bdc", 0.09, "0a54cc", 0.55, "0b5fe4", 0.88, "0847b5", 1.0],
+	"side": ["7ba2e7", 0.0, "6375d6", 1.0], "grp": ["ffffff", 0.0, "c6d3f7", 1.0],
+	"btn": ["ffffff", 0.0, "f3f1e6", 0.85, "dcd8c8", 1.0], "btnhov": ["ffffff", 0.0, "fdf3d8", 0.85, "f2d491", 1.0], "btnpress": ["d3cfbe", 0.0, "e4e1d3", 1.0],
+	"main": ["5b9bf5", 0.0, "2f6bd8", 0.5, "1f55b8", 1.0], "mainhov": ["7ab0ff", 0.0, "3f7bea", 0.5, "2a63cc", 1.0],
+	"go": ["7fd06a", 0.0, "3f9e2d", 0.5, "2f8420", 1.0], "gohov": ["99e485", 0.0, "4fb43c", 0.5, "3a962a", 1.0],
+	"red": ["f0917c", 0.0, "d8482c", 0.5, "b8321a", 1.0], "redhov": ["ffad9b", 0.0, "ea5a3d", 0.5, "c93d23", 1.0]}
+const DARK := {
+	"desk": "14161c", "body": "20232b", "field": "2b2f3a", "line": "343a47", "fline": "4a5265", "text": "e6e8ee", "muted": "a3a9b7",
+	"titletxt": "ffffff", "grptxt": "cfdcf5", "grpbody": "1e222c", "navtxt": "c3cee4", "navhov": "2c3342", "sel": "2f6bd8",
+	"btnline": "596174", "good": "6fdc8c", "bad": "ff8c8c", "hover": "272b35", "gold": "ffc94d", "track": "15171d",
+	"title": ["2a5488", 0.0, "1b3b63", 1.0], "side": ["1a1d25", 0.0, "171921", 1.0], "grp": ["2b3140", 0.0, "232836", 1.0],
+	"btn": ["383e4b", 0.0, "2d323d", 1.0], "btnhov": ["464e60", 0.0, "3a4150", 1.0], "btnpress": ["22262f", 0.0, "2a2f3a", 1.0],
+	"main": ["4f8cea", 0.0, "2a62c8", 1.0], "mainhov": ["669ff5", 0.0, "3571dd", 1.0],
+	"go": ["55a944", 0.0, "357f27", 1.0], "gohov": ["66bf54", 0.0, "3f9230", 1.0],
+	"red": ["c9503a", 0.0, "9c3222", 1.0], "redhov": ["dd614a", 0.0, "b03c2a", 1.0]}
+
+
+# A style box with a gradient, rounded corners, a border and an optional shadow.
+class Box extends StyleBox:
+	var fill: Texture2D = null
+	var tint := Color.WHITE
+	var edge := Color.TRANSPARENT
+	var radii := [3, 3, 3, 3]
+	var shadow: StyleBoxFlat = null
+
+	func _draw(ci: RID, rect: Rect2) -> void:
+		if rect.size.x < 1.0 or rect.size.y < 1.0:
+			return
+		if shadow != null:
+			shadow.draw(ci, rect)
+		var pts := Ui.round_rect(rect, radii)
+		if tint.a > 0.0:
+			var uv := PackedVector2Array()
+			for p in pts:
+				uv.append((p - rect.position) / rect.size)
+			if fill != null:
+				RenderingServer.canvas_item_add_polygon(ci, pts, PackedColorArray([tint]), uv, fill.get_rid())
+			else:
+				RenderingServer.canvas_item_add_polygon(ci, pts, PackedColorArray([tint]))
+		if edge.a > 0.0:
+			var line := Ui.round_rect(rect.grow(-0.5), radii)
+			line.append(line[0])
+			RenderingServer.canvas_item_add_polyline(ci, line, PackedColorArray([edge]), 1.0, true)
+
+
+# --- Icons ---
+
+const ICONS := {
+	"home": "<path d='M3 11.5 12 4l9 7.5M5.5 10v10h13V10M10 20v-6h4v6'/>",
+	"games": "<rect x='3.5' y='3.5' width='17' height='17' rx='3'/><g fill='C' stroke='none'><circle cx='8.2' cy='8.2' r='1.7'/><circle cx='15.8' cy='15.8' r='1.7'/><circle cx='12' cy='12' r='1.7'/><circle cx='15.8' cy='8.2' r='1.7'/><circle cx='8.2' cy='15.8' r='1.7'/></g>",
+	"duel": "<path d='M4 4l12 12M20 4 8 16M14 18l4-4M10 18l-4-4M17 17l3 3M7 17l-3 3'/>",
+	"level": "<path d='m12 3.5 2.6 5.5 6 .8-4.4 4.2 1.1 6L12 17.1 6.700 20l1.100-6L3.400 9.800l6-.8z'/>",
+	"colours": "<path d='M12 3.500a8.500 8.500 0 1 0 0 17c1.600 0 2-1 1.600-2.200-.5-1.500.3-2.800 2-2.800h2.200c1.700 0 2.700-1.200 2.700-3.200 0-5-3.800-8.800-8.500-8.800z'/><g fill='C' stroke='none'><circle cx='8' cy='9' r='1.400'/><circle cx='12.500' cy='7.300' r='1.400'/><circle cx='7.300' cy='13.500' r='1.400'/><circle cx='16.500' cy='10' r='1.400'/></g>",
+	"titles": "<path d='M3.500 4.500h8l9 9-7 7-9-9v-7z'/><circle cx='8' cy='9' r='1.500'/>",
+	"top": "<path d='M7 4h10v6a5 5 0 0 1-10 0zM7 6H3.500c0 3.500 1.500 5 4 5M17 6h3.500c0 3.500-1.500 5-4 5M12 15v4M8 20.500h8'/>",
+	"people": "<circle cx='9' cy='8' r='3.500'/><path d='M2.500 20c0-4 2.600-6.500 6.500-6.500s6.500 2.500 6.500 6.500M15.500 4.800a3.500 3.500 0 0 1 0 6.400M17.500 14c2.500.8 4 3 4 6'/>",
+	"info": "<circle cx='12' cy='12' r='8.500'/><path d='M12 11v5.500M12 7.500v.3'/>",
+	"screen": "<rect x='3' y='4.500' width='18' height='12' rx='1.500'/><path d='M8.500 20h7M12 16.500V20'/>",
+	"speed": "<path d='M4.500 18a9 9 0 1 1 15 0M12 14l4-5'/><circle cx='12' cy='14' r='1.500'/>",
+	"gear": "<circle cx='12' cy='12' r='3'/><path d='M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.200 2.200M16.200 16.200l2.200 2.200M5.600 18.400l2.200-2.200M16.200 7.800l2.200-2.200'/>",
+	"shield": "<path d='M12 3.500 4.500 6v6c0 4.500 3 7.300 7.500 9 4.500-1.700 7.500-4.500 7.500-9V6z'/>",
+	"map": "<path d='M3.500 6.500 9 4l6 2.500 5.500-2.500v13.500L15 20l-6-2.500L3.500 20zM9 4v13.500M15 6.500V20'/>",
+	"log": "<path d='M6 3.500h9l3.500 3.500v13.500H6zM9 9.500h6M9 13h6M9 16.500h4'/>",
+	"mega": "<path d='M4 10v4h3l9 4.500v-13L7 10zM19 9.500c1.500 1.500 1.500 3.500 0 5M7.500 14l1.500 5.500h2.500'/>",
+	"term": "<rect x='3' y='4.500' width='18' height='15' rx='1.500'/><path d='m7 9 3 3-3 3M12.500 15.500H17'/>",
+	"fun": "<circle cx='12' cy='12' r='8.500'/><path d='M8 14c1 2 2.300 3 4 3s3-1 4-3M9 9v.5M15 9v.5'/>",
+	"sound": "<path d='M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11'/>",
+	"mute": "<path d='M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM16 9.500l5 5M21 9.500l-5 5'/>",
+	"close": "<path d='M6 6l12 12M18 6 6 18' stroke-width='3'/>",
+	"check": "<path d='m5 12.500 4.500 4.500L19 7' stroke-width='3'/>",
+	"down": "<path d='m6 9.500 6 6 6-6' stroke-width='2.500'/>",
+	"lock": "<rect x='5.500' y='10.500' width='13' height='9.500' rx='1.500'/><path d='M8.500 10.500V8a3.500 3.500 0 0 1 7 0v2.500'/>",
+	"dot": "<circle cx='12' cy='12' r='9' fill='C' stroke='none'/>",
+}
+
+# Pictures with their own colours.
+const PICS := {
+	"coin": "<circle cx='12' cy='12' r='10.500' fill='#c98a00'/><circle cx='12' cy='11.300' r='10' fill='#ffd447'/><circle cx='12' cy='11.300' r='7.400' fill='#f5b81a'/><path d='M7.300 8.500l1.800 6 2.900-4.600 2.900 4.600 1.800-6' fill='none' stroke='#fff3b0' stroke-width='1.900' stroke-linejoin='round' stroke-linecap='round'/>",
+	"7": "<path d='M4.500 4h15v4.200L13 21H7.600l6-12.500H8.300L7.800 11H4.500z' fill='#e2231a' stroke='#7a0c07' stroke-width='1' stroke-linejoin='round'/><path d='M6 5.500h12' stroke='#ff9a8f' stroke-width='1.200'/>",
+	"BAR": "<rect x='1.500' y='6.500' width='21' height='11' rx='2' fill='#23262e' stroke='#e9b949' stroke-width='1.400'/><path d='M5 14.800V9.200h1.700a1.400 1.400 0 0 1 0 2.800H5h2a1.400 1.400 0 0 1 0 2.800zM10.200 14.800l2-5.600 2 5.600M10.900 13h2.600M16.400 14.800V9.200h1.800a1.600 1.600 0 0 1 0 3.200h-1.800l2.700 2.400' fill='none' stroke='#ffe08a' stroke-width='1.300'/>",
+	"BELL": "<path d='M12 2.500c-4 0-6 3-6 7 0 4.500-1.500 6-3 7.500h18c-1.500-1.500-3-3-3-7.500 0-4-2-7-6-7z' fill='#ffc42e' stroke='#a86b00' stroke-width='1'/><path d='M8.500 6.500c-.7 1-1 2.300-1 4' stroke='#fff2bf' stroke-width='1.500' fill='none' stroke-linecap='round'/><circle cx='12' cy='19' r='2.300' fill='#b97800'/>",
+	"CHRY": "<path d='M8 15C9 9 12 5 18 3c-3 4-3.500 7-2.500 12' fill='none' stroke='#3d7d22' stroke-width='1.600'/><path d='M12.500 5.500c2-2.500 5.500-3 8-2-1.500 2.500-5 3.500-8 2z' fill='#57b033'/><circle cx='7.300' cy='17' r='4.800' fill='#d9182b' stroke='#7c0713' stroke-width='.8'/><circle cx='16.200' cy='17.200' r='4.800' fill='#ef2b3e' stroke='#7c0713' stroke-width='.8'/><circle cx='5.800' cy='15.300' r='1.200' fill='#ff9fa9'/><circle cx='14.700' cy='15.500' r='1.200' fill='#ffb3bb'/>",
+	"LMN": "<path d='M2.500 14c1-6 6-9.500 11.500-8.500 2-.8 4.500-1 6-.2.300 1.500-.3 3.200-1.500 4.700.3 5.500-4 9.500-9 9.500-2 1-4.500.8-6-.2-.3-1.500-.6-3.300-1-5.300z' fill='#ffe23b' stroke='#b79300' stroke-width='1'/><path d='M7 11c1.200-1.800 3-2.800 5-3' stroke='#fffbd0' stroke-width='1.600' fill='none' stroke-linecap='round'/>",
+	"logo": "<rect x='2' y='2' width='20' height='20' rx='5' fill='#ffffff'/><path d='M5.500 7.500l2.800 9.500L12 10l3.700 7 2.800-9.500' fill='none' stroke='#0a54cc' stroke-width='2.700' stroke-linejoin='round' stroke-linecap='round'/>",
+	"rock": "<path d='M4 14c-.5-4 2-8.500 7-9 5-.5 9 3 9 8 0 4.500-3 7-8 7s-7.500-2-8-6z' fill='#9aa3b2' stroke='#525b6b' stroke-width='1.200'/><path d='M8 9.500c1-1.300 2.300-2 4-2' stroke='#dfe4ec' stroke-width='1.600' fill='none' stroke-linecap='round'/>",
+	"paper": "<path d='M5.500 3h9l4.500 4.500V21h-13.500z' fill='#fbfbf4' stroke='#7c8794' stroke-width='1.200'/><path d='M14.500 3v4.500H19' fill='#d8dee6' stroke='#7c8794' stroke-width='1.200'/><path d='M8 11h8M8 14h8M8 17h5' stroke='#8fb0dd' stroke-width='1.200'/>",
+	"scissors": "<path d='M8.500 15.500 19 3.500M15.500 15.500 5 3.500' stroke='#8c96a5' stroke-width='2.400' stroke-linecap='round'/><circle cx='7' cy='18' r='3' fill='none' stroke='#d8482c' stroke-width='2.200'/><circle cx='17' cy='18' r='3' fill='none' stroke='#d8482c' stroke-width='2.200'/>",
+}
+
+
+# --- Theme ---
+
+
+# --- Small builders ---
+
+# --- Sounds ---
+# Every sound is worked out from a few tones when it's first needed, so there are no files.
+# A tone: [pitch, start, length, loudness, shape, pitch at the end]. Shapes: 0 smooth,
+# 1 soft bell, 2 hollow, 3 noise, 4 thud.
+
+const TONES := {
+	"click": [[1500, 0.0, 0.03, 0.22, 0, 900], [0, 0.0, 0.008, 0.12, 3, 0]],
+	"nav": [[1100, 0.0, 0.045, 0.16, 0, 1500]],
+	"open": [[523, 0.0, 0.5, 0.16, 1, 523], [784, 0.07, 0.5, 0.15, 1, 784], [1175, 0.14, 0.7, 0.13, 1, 1175]],
+	"close": [[1175, 0.0, 0.3, 0.12, 1, 1175], [784, 0.07, 0.4, 0.13, 1, 784]],
+	"error": [[233, 0.0, 0.32, 0.26, 1, 230], [311, 0.0, 0.32, 0.2, 1, 308]],
+	"balloon": [[1047, 0.0, 0.25, 0.16, 1, 1047], [1397, 0.1, 0.4, 0.16, 1, 1397]],
+	"coin": [[1760, 0.0, 0.07, 0.12, 1, 1760], [2349, 0.05, 0.22, 0.13, 1, 2349]],
+	"tick": [[0, 0.0, 0.006, 0.2, 3, 0], [2200, 0.0, 0.012, 0.13, 0, 1800]],
+	"peg": [[1650, 0.0, 0.05, 0.14, 1, 1600]],
+	"thunk": [[150, 0.0, 0.12, 0.5, 4, 70], [0, 0.0, 0.015, 0.2, 3, 0]],
+	"flip": [[900, 0.0, 0.12, 0.13, 0, 2100], [3100, 0.02, 0.2, 0.07, 1, 3100]],
+	"roll": [[0, 0.0, 0.02, 0.22, 3, 0], [210, 0.0, 0.04, 0.28, 4, 150], [0, 0.07, 0.02, 0.18, 3, 0], [240, 0.07, 0.04, 0.24, 4, 160], [0, 0.16, 0.02, 0.14, 3, 0], [220, 0.16, 0.04, 0.2, 4, 150]],
+	"win": [[659, 0.0, 0.2, 0.16, 1, 659], [831, 0.08, 0.2, 0.16, 1, 831], [988, 0.16, 0.25, 0.16, 1, 988], [1319, 0.24, 0.6, 0.18, 1, 1319]],
+	"big": [[523, 0.0, 0.2, 0.15, 1, 523], [659, 0.09, 0.2, 0.15, 1, 659], [784, 0.18, 0.2, 0.15, 1, 784], [1047, 0.27, 0.3, 0.16, 1, 1047], [784, 0.42, 0.2, 0.13, 1, 784], [1047, 0.51, 0.9, 0.17, 1, 1047], [1319, 0.51, 0.9, 0.14, 1, 1319], [1568, 0.51, 1.1, 0.13, 1, 1568], [2093, 0.62, 1.1, 0.09, 1, 2093], [2637, 0.7, 1.0, 0.06, 1, 2637]],
+	"lose": [[392, 0.0, 0.2, 0.15, 2, 380], [311, 0.13, 0.4, 0.15, 2, 290]],
+	"boom": [[0, 0.0, 0.8, 0.5, 3, 0], [90, 0.0, 0.7, 0.6, 4, 28]],
+	"hoof": [[180, 0.0, 0.05, 0.3, 4, 90], [170, 0.09, 0.05, 0.22, 4, 90], [190, 0.2, 0.05, 0.3, 4, 95]],
+	"hum": [[110, 0.0, 0.5, 0.16, 5, 110], [220, 0.0, 0.5, 0.07, 5, 220]],
+}
+
+
+class Ui:
+	static var P: Dictionary = LIGHT
+	static var _tex := {}
+	static var _font: Font = null
+	static var _bold: Font = null
+	static var _digits: Font = null
+	static var _waves := {}
+
+	static func col(key: String) -> Color:
+		return Color(P[key])
+
+	# A texture with the named gradient, down or across.
+	static func grad(stops: Array, across := false) -> Texture2D:
+		var id := str(stops) + str(across)
+		if _tex.has(id):
+			return _tex[id]
+		var img := Image.create(64 if across else 1, 1 if across else 64, false, Image.FORMAT_RGBA8)
+		for i in 64:
+			var at := i / 63.0
+			var c := Color(str(stops[0]))
+			for s in range(0, stops.size() - 2, 2):
+				if at >= float(stops[s + 1]):
+					c = Color(str(stops[s])).lerp(Color(str(stops[s + 2])), clampf((at - float(stops[s + 1])) / maxf(float(stops[s + 3]) - float(stops[s + 1]), 0.001), 0.0, 1.0))
+			img.set_pixel(i if across else 0, 0 if across else i, c)
+		_tex[id] = ImageTexture.create_from_image(img)
+		return _tex[id]
+
+	# Points of a rounded rectangle. radii: top left, top right, bottom right, bottom left.
+	static func round_rect(r: Rect2, radii: Array) -> PackedVector2Array:
+		var out := PackedVector2Array()
+		var corners := [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]
+		var dirs := [Vector2(1, 1), Vector2(-1, 1), Vector2(-1, -1), Vector2(1, -1)]
+		for i in 4:
+			var rad: float = minf(radii[i], minf(r.size.x, r.size.y) / 2.0)
+			if rad <= 0.5:
+				out.append(corners[i])
+				continue
+			var centre: Vector2 = corners[i] + dirs[i] * rad
+			for s in 6:
+				out.append(centre + Vector2.from_angle(PI + i * PI / 2.0 + s / 5.0 * PI / 2.0) * rad)
+		return out
+
+	static func box(fill, edge := Color.TRANSPARENT, radius = 3, ph := 8.0, pv := 4.0, across := false) -> Box:
+		var b := Box.new()
+		if fill is Array:
+			b.fill = grad(fill, across)
+		elif fill is Color:
+			b.tint = fill
+		else:
+			b.tint = Color.TRANSPARENT
+		b.edge = edge
+		b.radii = radius if radius is Array else [radius, radius, radius, radius]
+		b.content_margin_left = ph
+		b.content_margin_right = ph
+		b.content_margin_top = pv
+		b.content_margin_bottom = pv
+		return b
+
+	static func glyph(id: String, size := 16, c := Color.WHITE) -> Texture2D:
+		var key := "i%s%d%s" % [id, size, c.to_html()]
+		if not _tex.has(key):
+			var hex := "#" + c.to_html(false)
+			var body: String = PICS[id] if PICS.has(id) and not ICONS.has(id) else ICONS.get(id, "").replace("'C'", "'%s'" % hex)
+			var img := Image.new()
+			img.load_svg_from_string("<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%s' stroke-width='%s' stroke-linecap='round' stroke-linejoin='round'>%s</svg>" % ["none" if PICS.has(id) and not ICONS.has(id) else hex, "2", body], size / 24.0)
+			_tex[key] = ImageTexture.create_from_image(img)
+		return _tex[key]
+
+	static func font(bold := false) -> Font:
+		if _font == null:
+			_font = SystemFont.new()
+			_font.font_names = PackedStringArray(["Tahoma", "Verdana", "Segoe UI", "DejaVu Sans", "sans-serif"])
+			_bold = SystemFont.new()
+			_bold.font_names = _font.font_names
+			_bold.font_weight = 700
+			_digits = SystemFont.new()
+			_digits.font_names = PackedStringArray(["Consolas", "Lucida Console", "DejaVu Sans Mono", "monospace"])
+			_digits.font_weight = 700
+		return _bold if bold else _font
+
+	static func make_theme() -> Theme:
+		var t := Theme.new()
+		t.default_font = font()
+		t.default_font_size = 13
+		# The game's own theme outlines every word; these menus don't want that.
+		for kind in ["Label", "Button", "OptionButton", "CheckBox", "LineEdit", "TextEdit", "RichTextLabel", "ProgressBar", "PopupMenu", "TooltipLabel"]:
+			t.set_constant("outline_size", kind, 0)
+			t.set_color("font_shadow_color", kind, Color.TRANSPARENT)
+		var line := col("btnline")
+		for kind in ["Button", "OptionButton"]:
+			t.set_stylebox("normal", kind, box(P["btn"], line, 3, 11, 4))
+			t.set_stylebox("hover", kind, box(P["btnhov"], line, 3, 11, 4))
+			t.set_stylebox("pressed", kind, box(P["btnpress"], line, 3, 11, 4))
+			t.set_stylebox("hover_pressed", kind, box(P["btnpress"], line, 3, 11, 4))
+			t.set_stylebox("disabled", kind, box(col("track"), Color(line, 0.35), 3, 11, 4))
+			t.set_stylebox("focus", kind, StyleBoxEmpty.new())
+			for c in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+				t.set_color(c, kind, col("text"))
+			t.set_color("font_disabled_color", kind, Color(col("muted"), 0.65))
+		t.set_icon("arrow", "OptionButton", glyph("down", 13, col("grptxt")))
+		t.set_constant("arrow_margin", "OptionButton", 7)
+		t.set_stylebox("normal", "LineEdit", box(col("field"), col("fline"), 2, 7, 4))
+		t.set_stylebox("read_only", "LineEdit", box(col("body"), col("line"), 2, 7, 4))
+		t.set_stylebox("focus", "LineEdit", box(null, col("sel"), 2, 7, 4))
+		t.set_color("font_color", "LineEdit", col("text"))
+		t.set_color("font_placeholder_color", "LineEdit", Color(col("muted"), 0.75))
+		t.set_color("caret_color", "LineEdit", col("text"))
+		t.set_color("selection_color", "LineEdit", Color(col("sel"), 0.35))
+		t.set_stylebox("normal", "TextEdit", box(col("field"), col("fline"), 2, 7, 5))
+		t.set_stylebox("focus", "TextEdit", box(null, col("sel"), 2, 7, 5))
+		t.set_color("font_color", "TextEdit", col("text"))
+		t.set_color("font_placeholder_color", "TextEdit", Color(col("muted"), 0.75))
+		t.set_color("caret_color", "TextEdit", col("text"))
+		t.set_color("font_color", "Label", col("text"))
+		t.set_color("default_color", "RichTextLabel", col("text"))
+		t.set_font("bold_font", "RichTextLabel", font(true))
+		for c in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+			t.set_color(c, "CheckBox", col("text"))
+		for s in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
+			t.set_stylebox(s, "CheckBox", box(null, Color.TRANSPARENT, 0, 2, 2))
+		t.set_constant("h_separation", "CheckBox", 7)
+		t.set_icon("checked", "CheckBox", tick_box(true))
+		t.set_icon("unchecked", "CheckBox", tick_box(false))
+		for k in ["grabber_offset", "center_grabber"]:
+			t.set_constant(k, "HSlider", 0)
+		t.set_stylebox("slider", "HSlider", box(col("track"), col("fline"), 3, 0, 3))
+		t.set_stylebox("grabber_area", "HSlider", box(col("sel"), col("sel"), 3, 0, 3))
+		t.set_stylebox("grabber_area_highlight", "HSlider", box(col("sel"), col("sel"), 3, 0, 3))
+		for g in ["grabber", "grabber_highlight"]:
+			t.set_icon(g, "HSlider", glyph("dot", 18, col("sel") if g == "grabber" else col("sel").lightened(0.2)))
+		t.set_stylebox("background", "ProgressBar", box(col("field"), col("fline"), 3, 0, 0))
+		t.set_stylebox("fill", "ProgressBar", box(P["go"], Color.TRANSPARENT, 3, 0, 0))
+		t.set_color("font_color", "ProgressBar", col("text"))
+		t.set_stylebox("panel", "PopupMenu", box(col("field"), col("fline"), 2, 5, 5))
+		t.set_stylebox("hover", "PopupMenu", box(col("sel"), Color.TRANSPARENT, 0, 5, 3))
+		t.set_color("font_color", "PopupMenu", col("text"))
+		t.set_color("font_hover_color", "PopupMenu", Color.WHITE)
+		for i in ["radio_checked", "checked"]:
+			t.set_icon(i, "PopupMenu", glyph("check", 12, col("sel")))
+		for i in ["radio_unchecked", "unchecked"]:
+			t.set_icon(i, "PopupMenu", glyph("dot", 12, Color(0, 0, 0, 0)))
+		t.set_constant("v_separation", "PopupMenu", 5)
+		t.set_stylebox("panel", "TooltipPanel", box(Color("ffffe1"), Color("1a1a1a"), 2, 7, 4))
+		t.set_color("font_color", "TooltipLabel", Color("1a1a1a"))
+		t.set_stylebox("panel", "ScrollContainer", StyleBoxEmpty.new())
+		for bar in ["VScrollBar", "HScrollBar"]:
+			t.set_stylebox("scroll", bar, box(Color(col("track"), 0.6), Color.TRANSPARENT, 5, 5, 5))
+			t.set_stylebox("grabber", bar, box(col("fline"), Color.TRANSPARENT, 5, 0, 0))
+			t.set_stylebox("grabber_highlight", bar, box(col("sel"), Color.TRANSPARENT, 5, 0, 0))
+			t.set_stylebox("grabber_pressed", bar, box(col("sel"), Color.TRANSPARENT, 5, 0, 0))
+		t.set_stylebox("separator", "HSeparator", hline())
+		t.set_constant("separation", "HSeparator", 7)
+		t.set_constant("separation", "HBoxContainer", 8)
+		t.set_constant("separation", "VBoxContainer", 7)
+		t.set_constant("h_separation", "GridContainer", 8)
+		t.set_constant("v_separation", "GridContainer", 8)
+		t.set_constant("h_separation", "HFlowContainer", 6)
+		t.set_constant("v_separation", "HFlowContainer", 6)
+		return t
+
+	static func hline() -> StyleBoxLine:
+		var l := StyleBoxLine.new()
+		l.color = col("line")
+		return l
+
+	static func tick_box(on: bool) -> Texture2D:
+		var key := "tick%s%s" % [on, P["field"]]
+		if not _tex.has(key):
+			var img := Image.new()
+			img.load_svg_from_string("<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><rect x='1' y='1' width='14' height='14' rx='2' fill='#%s' stroke='#%s'/>%s</svg>" % [P["field"], P["fline"], "<path d='m4 8.200 2.800 2.800L12 5' fill='none' stroke='#1c9a2c' stroke-width='2.400' stroke-linecap='round' stroke-linejoin='round'/>" if on else ""], 1.0)
+			_tex[key] = ImageTexture.create_from_image(img)
+		return _tex[key]
+
+	static func text(words: String, size := 13, c = null, bold := false) -> Label:
+		var l := Label.new()
+		l.text = words
+		if size != 13:
+			l.add_theme_font_size_override("font_size", size)
+		if c != null:
+			l.add_theme_color_override("font_color", c if c is Color else col(c))
+		if bold:
+			l.add_theme_font_override("font", font(true))
+		return l
+
+	static func para(words: String, c = "muted") -> Label:
+		var l := text(words, 13, c)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.custom_minimum_size.x = 60
+		return l
+
+	static func dress(b: Button, kind: String) -> Button:
+		if kind == "":
+			return b
+		var line := Color(str(P[kind][-2])).darkened(0.25)
+		b.add_theme_stylebox_override("normal", box(P[kind], line, 3, 12, 4))
+		b.add_theme_stylebox_override("hover", box(P[kind + "hov"], line, 3, 12, 4))
+		b.add_theme_stylebox_override("pressed", box([str(P[kind][-2]), 0.0, str(P[kind][0]), 1.0], line, 3, 12, 4))
+		for c in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
+			b.add_theme_color_override(c, Color.WHITE)
+		b.add_theme_font_override("font", font(true))
+		return b
+
+	static func row(children: Array, sep := 8) -> HBoxContainer:
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", sep)
+		for c in children:
+			h.add_child(c)
+		return h
+
+	static func stack(children: Array, sep := 7) -> VBoxContainer:
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", sep)
+		for c in children:
+			v.add_child(c)
+		return v
+
+	static func wide(c: Control, weight := 1.0) -> Control:
+		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		c.size_flags_stretch_ratio = weight
+		return c
+
+	static func tall(c: Control) -> Control:
+		c.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		return c
+
+	static func gap(px := 0) -> Control:
+		var c := Control.new()
+		c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if px == 0:
+			c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		else:
+			c.custom_minimum_size = Vector2(px, px)
+		return c
+
+	static func pic(id: String, size := 16, c := Color.WHITE) -> TextureRect:
+		var t := TextureRect.new()
+		t.texture = glyph(id, size, c)
+		t.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+		t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		return t
+
+	static func scroll(inside: Control) -> ScrollContainer:
+		var s := ScrollContainer.new()
+		s.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		s.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		inside.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var pad := MarginContainer.new()
+		pad.add_theme_constant_override("margin_right", 6)
+		pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pad.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		pad.add_child(inside)
+		s.add_child(pad)
+		return s
+
+	static func commas(n: int) -> String:
+		var s := str(absi(n))
+		var out := ""
+		while s.length() > 3:
+			out = "," + s.right(3) + out
+			s = s.left(-3)
+		return ("-" if n < 0 else "") + s + out
+
+	static func span(seconds: int) -> String:
+		if seconds < 3600:
+			return "%dm" % (seconds / 60)
+		return "%dh %02dm" % [seconds / 3600, seconds / 60 % 60]
+
+	static func wave(id: String) -> AudioStreamWAV:
+		if _waves.has(id):
+			return _waves[id]
+		const RATE := 22050
+		var long := 0.0
+		for t in TONES[id]:
+			long = maxf(long, t[1] + t[2])
+		var n := int(long * RATE)
+		var mix := PackedFloat32Array()
+		mix.resize(n)
+		for t in TONES[id]:
+			var first := int(t[1] * RATE)
+			var count := mini(int(t[2] * RATE), n - first)
+			var phase := 0.0
+			var low := 0.0
+			for i in count:
+				var at := float(i) / count
+				var v := 0.0
+				phase += lerpf(t[0], t[5], at) / RATE
+				match int(t[4]):
+					0: v = sin(phase * TAU) * (1.0 - at)
+					1: v = (sin(phase * TAU) + 0.35 * sin(phase * TAU * 2.0) * (1.0 - at) + 0.15 * sin(phase * TAU * 3.0) * (1.0 - at)) * exp(-5.0 * at)
+					2: v = (sin(phase * TAU) + 0.33 * sin(phase * TAU * 3.0) + 0.2 * sin(phase * TAU * 5.0)) * (1.0 - at)
+					3:
+						low = lerpf(low, randf_range(-1.0, 1.0), 0.45 if t[2] > 0.1 else 1.0)
+						v = low * exp(-4.0 * at)
+					4: v = sin(phase * TAU) * exp(-4.0 * at)
+					5: v = absf(fposmod(phase, 1.0) * 4.0 - 2.0) - 1.0
+				if int(t[4]) != 5:
+					v *= minf(i / 40.0, 1.0)
+				mix[first + i] += v * float(t[3])
+		var bytes := PackedByteArray()
+		bytes.resize(n * 2)
+		for i in n:
+			bytes.encode_s16(i * 2, int(clampf(mix[i], -1.0, 1.0) * 32000.0))
+		var w := AudioStreamWAV.new()
+		w.format = AudioStreamWAV.FORMAT_16_BITS
+		w.mix_rate = RATE
+		w.data = bytes
+		if id == "hum":
+			w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+			w.loop_end = n
+		_waves[id] = w
+		return w
+
+	# A titled panel like the ones in the web panel. Returns the body to put things in.
+	static func panel(title: String, into: Control, stretch := false, extra: Control = null) -> VBoxContainer:
+		var outer := VBoxContainer.new()
+		outer.add_theme_constant_override("separation", 0)
+		outer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if stretch:
+			outer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		var head := PanelContainer.new()
+		head.add_theme_stylebox_override("panel", box(P["title"], Color.TRANSPARENT, [5, 5, 0, 0], 10, 4))
+		var bar := row([text(title, 13, Color.WHITE, true), gap()])
+		if extra != null:
+			bar.add_child(extra)
+		head.add_child(bar)
+		outer.add_child(head)
+		var shell := PanelContainer.new()
+		shell.add_theme_stylebox_override("panel", box(col("body"), col("sel").lerp(col("line"), 0.45), [0, 0, 3, 3], 11, 9))
+		shell.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		outer.add_child(shell)
+		var body := VBoxContainer.new()
+		shell.add_child(body)
+		into.add_child(outer)
+		return body
+
+	static func tile(label: String, value: String, pic_id := "") -> PanelContainer:
+		var p := PanelContainer.new()
+		p.add_theme_stylebox_override("panel", box(col("field"), col("line"), 3, 10, 6))
+		p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var v := text(value, 18, null, true)
+		v.name = "v"
+		var top := row([v], 6)
+		if pic_id != "":
+			top.add_child(pic(pic_id, 18))
+			top.move_child(top.get_child(1), 0)
+		p.add_child(stack([top, text(label, 11, "muted")], 0))
+		return p
+
+	static func make_stage(id: String) -> Stage:
+		match id:
+			"slots": return SlotStage.new()
+			"dice": return DiceStage.new()
+			"roulette": return RouletteStage.new()
+			"plinko": return PlinkoStage.new()
+			"crash": return CrashStage.new()
+			"race": return RaceStage.new()
+			"ticket": return LotteryStage.new()
+			"spin": return WheelStage.new()
+		return CoinStage.new()
+
+	# The dark strip that names are previewed on, since that's how they look in the game.
+	static func night(inside: Control, tall_px := 0) -> PanelContainer:
+		var p := PanelContainer.new()
+		p.add_theme_stylebox_override("panel", box(["2b2f3a", 0.0, "14161c", 1.0], Color("4a5265"), 4, 14, 10))
+		p.custom_minimum_size.y = tall_px
+		p.add_child(inside)
+		return p
+
+
+# =============================================================================
+# The cursor, and one menu at a time
+# =============================================================================
+
+# Both Wee Johns mods use this. Their windows share a group, so each can see and close the
+# other's. The cursor is free only while one of them is open, and goes back to the game when
+# the last one closes.
+class Cursor extends Node:
+	const GROUP := "wj_menus"
+	var shut: Callable              # closes this mod's window
+	var _held := false
+	var _left := 0.0
+
+	func _init() -> void:
+		process_mode = Node.PROCESS_MODE_ALWAYS
+		process_physics_priority = -1000
+
+	# A respawn clears the game's flag. This puts it back before the game reads it.
+	func _physics_process(_d: float) -> void:
+		if _held and open_window() != null:
+			var p = player()
+			if p != null:
+				p.admin_menu_active = true
+
+	func player():
+		var p = Globals.get_player_by_id(Network.steam_id) if Globals.main != null else null
+		return p if is_instance_valid(p) else null
+
+	func open_window():
+		for w in get_tree().get_nodes_in_group(GROUP):
+			if is_instance_valid(w) and not w.is_queued_for_deletion() and w.visible and not w.get_meta("closing", false):
+				return w
+		return null
+
+	func buy_menu():
+		var level = Globals.get_level() if Globals.main != null else null
+		if level == null or not is_instance_valid(level.gamemode):
+			return null
+		return level.gamemode.get_node_or_null("interface/buy_menu")
+
+	# Called as a window opens: everything else that's open closes.
+	func opening(window: Control) -> void:
+		window.add_to_group(GROUP)
+		window.set_meta("closing", false)
+		for other in get_tree().get_nodes_in_group(GROUP):
+			if other != window and not other.is_queued_for_deletion() and other.visible and not other.get_meta("closing", false) and other.has_method("shut"):
+				other.shut()
+		close_game_menus()
+		_process(0.0)
+
+	func close_game_menus() -> void:
+		var p = player()
+		if p == null:
+			return
+		p.pause_menu.visible = false
+		var buy = buy_menu()
+		if buy != null and p.buy_menu_active:
+			buy.toggle(false, true)
+
+	func _process(delta: float) -> void:
+		var p = player()
+		if p == null:
+			_held = false
+			return
+		var w = open_window()
+		if w != null and _held and (p.pause_menu.visible or p.buy_menu_active):
+			# One of the game's own menus opened on top, so ours makes way.
+			w.shut()
+			w = open_window()
+		if w != null:
+			_held = true
+			_left = 0.1       # so the Esc that closes it doesn't also open the pause menu
+			p.admin_menu_active = true
+		elif _held:
+			_left -= delta
+			if _left <= 0.0:
+				_held = false
+				p.admin_menu_active = false
+
+	# F9, for a cursor that won't go away: closes every menu and gives the mouse back.
+	func _input(e: InputEvent) -> void:
+		if e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_F9:
+			lock()
+
+	func lock() -> void:
+		if shut.is_valid():
+			shut.call()
+		get_viewport().gui_release_focus()
+		close_game_menus()
+		_held = false
+		var p = player()
+		if p == null:
+			return
+		p.admin_menu_active = false
+		p.buy_menu_active = false
+		p.is_typing = false
+		Input.action_release("show_inventory")
+		if get_window().has_focus():
+			Globals.app_focused = true
+		if p.avatar is Human:
+			p.avatar.free_mouse_override = false
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+# =============================================================================
+# The window: title bar, sidebar, pages, messages
+# =============================================================================
+
+const RARITY := [["Junk", "8a8f98"], ["Common", "8b97a8"], ["Uncommon", "35a344"], ["Rare", "2f7df0"], ["Epic", "a040e6"], ["Legendary", "f09a00"]]
+const DUELS := {"flip": ["Coinflip", "Fifty-fifty. Winner takes both stakes."], "dice": ["Dice duel", "Both roll 1 to 100. High roll wins."], "cards": ["High card", "One card each. The higher card wins."], "rps": ["Rock paper scissors", "Pick your throw. Draws cost nothing."]}
+
+
+class Page extends VBoxContainer:
+	var m
+	var w
+
+	func build() -> void:
+		pass
+
+	# Called when the server sends something new. Return true if it was dealt with in
+	# place; otherwise the page is left as it is.
+	func refresh(_topic: String) -> void:
+		pass
+
+	func clear(node: Node) -> void:
+		for c in node.get_children():
+			node.remove_child(c)
+			c.queue_free()
+
+	func button(label: String, action: Callable, kind := "", hint := "", pic_id := "") -> Button:
+		var b := Button.new()
+		b.text = label
+		b.focus_mode = Control.FOCUS_NONE
+		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		if pic_id != "":
+			b.icon = Ui.glyph(pic_id, 15, Color.WHITE if kind != "" else Ui.col("grptxt"))
+		Ui.dress(b, kind)
+		b.pressed.connect(func():
+			m.sound("click")
+			action.call())
+		b.mouse_entered.connect(func(): w.hint(hint))
+		b.mouse_exited.connect(func(): w.hint(""))
+		return b
+
+	func field(placeholder: String, width := 0, value := "") -> LineEdit:
+		var f := LineEdit.new()
+		f.placeholder_text = placeholder
+		f.text = value
+		if width > 0:
+			f.custom_minimum_size.x = width
+		else:
+			f.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		return f
+
+	func choice(options: Array, picked: int, changed: Callable, width := 0) -> OptionButton:
+		var o := OptionButton.new()
+		o.focus_mode = Control.FOCUS_NONE
+		for x in options:
+			o.add_item(str(x))
+		if picked >= 0 and picked < options.size():
+			o.select(picked)
+		o.item_selected.connect(func(i):
+			m.sound("click")
+			changed.call(i))
+		o.custom_minimum_size.x = width
+		return o
+
+	func check(label: String, on: bool, changed: Callable, hint := "") -> CheckBox:
+		var c := CheckBox.new()
+		c.text = label
+		c.button_pressed = on
+		c.focus_mode = Control.FOCUS_NONE
+		c.toggled.connect(func(v):
+			m.sound("click")
+			changed.call(v))
+		c.mouse_entered.connect(func(): w.hint(hint))
+		c.mouse_exited.connect(func(): w.hint(""))
+		return c
+
+	# A labelled slider. show turns the value into words.
+	func slider(label: String, from: float, to: float, step: float, value: float, show_it: Callable, changed: Callable, hint := "") -> HBoxContainer:
+		var s := HSlider.new()
+		s.min_value = from
+		s.max_value = to
+		s.step = step
+		s.value = value
+		s.focus_mode = Control.FOCUS_NONE
+		s.custom_minimum_size = Vector2(170, 22)
+		var out := Ui.text(show_it.call(value), 13, null, true)
+		out.custom_minimum_size.x = 74
+		out.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		var name_label := Ui.text(label)
+		name_label.custom_minimum_size.x = 150
+		s.value_changed.connect(func(v):
+			out.text = show_it.call(v)
+			changed.call(v))
+		s.mouse_entered.connect(func(): w.hint(hint))
+		s.mouse_exited.connect(func(): w.hint(""))
+		return Ui.row([name_label, Ui.wide(s), out])
+
+
+class NavButton extends Button:
+	var m
+	var on := false
+
+	func paint() -> void:
+		var c: Color = Color.WHITE if on else Ui.col("navtxt")
+		for s in ["normal", "hover", "pressed", "hover_pressed"]:
+			var fill = Ui.P["main"] if on else (Ui.col("navhov") if s != "normal" else null)
+			add_theme_stylebox_override(s, Ui.box(fill, Color.TRANSPARENT, 3, 9, 4))
+		add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+		for k in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+			add_theme_color_override(k, c)
+		add_theme_font_override("font", Ui.font(on))
+		icon = icon_for(c)
+
+	func icon_for(c: Color) -> Texture2D:
+		return Ui.glyph(get_meta("pic"), 17, c)
+
+
+class Win extends Control:
+	var m
+	var _fade: Tween = null
+	var mode := "player"
+	var page := ""
+	var body: Page = null
+	var frame: PanelContainer
+	var holder: MarginContainer
+	var side: VBoxContainer
+	var nav := {}
+	var status: Label
+	var status_right: Label
+	var coin_label: Label
+	var level_label: Label
+	var mute_button: Button
+	var ask_box: Control = null
+	var game: Stage = null       # the game on screen, if any
+	var lines: Array = []        # console: [text, colour]
+	var shown_coins := -1.0
+	var bubble: PanelContainer
+	var bubble_text: Label
+	var bubble_tween: Tween = null
+	var grab := Vector2.INF
+	var usual := ""
+
+	const PAGES := {
+		"home": ["Home", "home"], "games": ["Games", "games"], "duel": ["Challenge", "duel"], "level": ["Level and rewards", "level"],
+		"colours": ["Name colours", "colours"], "titles": ["Titles", "titles"], "top": ["Leaderboard", "top"], "people": ["Players", "people"],
+		"info": ["Rules and info", "info"], "gear": ["Menu settings", "gear"],
+		"dash": ["Overview", "home"], "staff": ["Players", "people"], "match": ["Maps and modes", "map"], "log": ["Game log", "log"],
+		"fun": ["Fun", "fun"], "mega": ["Announce", "mega"], "term": ["Console", "term"],
+		"lobby": ["Your lobby", "home"], "mine": ["Players", "people"]}
+
+	func groups() -> Array:
+		match mode:
+			"admin":
+				return [["Right now", ["dash", "staff", "match"]], ["Records", ["log"]], ["Tools", ["fun", "mega", "term"]]]
+			"host":
+				return [["Your lobby", ["lobby", "mine", "fun", "mega"]], ["This PC", ["gear"]]]
+		if m.on_wj():
+			return [["Start", ["home"]], ["Play", ["games", "duel"]], ["You", ["level", "colours", "titles"]], ["Server", ["top", "people", "info"]], ["This PC", ["gear"]]]
+		return [["Start", ["home"]], ["This PC", ["gear"]]]
+
+	func _ready() -> void:
+		theme = Ui.make_theme()
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		visible = false
+		var dim := ColorRect.new()
+		dim.color = Color(0.02, 0.05, 0.14, 0.45)
+		dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(dim)
+		frame = PanelContainer.new()
+		var shell := Ui.box(Color("0a54cc") if Ui.P == LIGHT else Color("1b3b63"), Color("0a3a96") if Ui.P == LIGHT else Color("0e2240"), [9, 9, 4, 4], 3, 0)
+		shell.content_margin_bottom = 3
+		shell.shadow = StyleBoxFlat.new()
+		shell.shadow.bg_color = Color(0, 0, 0, 0.25)
+		shell.shadow.shadow_color = Color(0, 0, 0, 0.4)
+		shell.shadow.shadow_size = 18
+		shell.shadow.set_corner_radius_all(9)
+		frame.add_theme_stylebox_override("panel", shell)
+		frame.custom_minimum_size = Vector2(1160, 664)
+		frame.size = frame.custom_minimum_size
+		add_child(frame)
+		var all := VBoxContainer.new()
+		all.add_theme_constant_override("separation", 0)
+		frame.add_child(all)
+		all.add_child(_title_bar())
+		var mid := HBoxContainer.new()
+		mid.add_theme_constant_override("separation", 0)
+		mid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		all.add_child(mid)
+		var left := PanelContainer.new()
+		left.add_theme_stylebox_override("panel", Ui.box(Ui.P["side"], Color.TRANSPARENT, 0, 9, 9))
+		left.custom_minimum_size.x = 192
+		side = VBoxContainer.new()
+		side.add_theme_constant_override("separation", 9)
+		left.add_child(side)
+		mid.add_child(left)
+		var right := PanelContainer.new()
+		right.add_theme_stylebox_override("panel", Ui.box(Ui.col("desk"), Color.TRANSPARENT, 0, 0, 0))
+		right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		right.clip_contents = true
+		mid.add_child(right)
+		holder = MarginContainer.new()
+		for s in ["left", "right", "top", "bottom"]:
+			holder.add_theme_constant_override("margin_" + s, 12)
+		right.add_child(holder)
+		var foot := PanelContainer.new()
+		foot.add_theme_stylebox_override("panel", Ui.box(Ui.col("body"), Ui.col("line"), [0, 0, 2, 2], 10, 3))
+		status = Ui.text("", 12, "muted")
+		status.clip_text = true
+		status_right = Ui.text("", 12, "muted")
+		foot.add_child(Ui.row([Ui.wide(status), status_right]))
+		all.add_child(foot)
+		bubble = PanelContainer.new()
+		bubble.add_theme_stylebox_override("panel", Ui.box(Color("ffffe1"), Color("6b6b5a"), 5, 14, 8))
+		bubble_text = Ui.text("", 13, Color("1a1a1a"))
+		bubble_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		bubble_text.custom_minimum_size.x = 360
+		bubble_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		bubble.add_child(bubble_text)
+		bubble.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bubble.modulate.a = 0.0
+		add_child(bubble)
+		build_side()
+
+	func _title_bar() -> Control:
+		var bar := PanelContainer.new()
+		bar.add_theme_stylebox_override("panel", Ui.box(Ui.P["title"], Color.TRANSPARENT, [8, 8, 0, 0], 10, 0))
+		bar.custom_minimum_size.y = 36
+		var name_text := Ui.text({"player": "Wee Johns", "admin": "Wee Johns admin", "host": "Lobby tools"}[mode], 15, Color.WHITE, true)
+		name_text.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.4))
+		level_label = Ui.text("", 13, Color.WHITE, true)
+		coin_label = Ui.text("", 14, Color.WHITE, true)
+		var chip := PanelContainer.new()
+		chip.name = "chip"
+		chip.add_theme_stylebox_override("panel", Ui.box(Color(0, 0, 0, 0.22), Color(1, 1, 1, 0.25), 10, 10, 1))
+		chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		chip.add_child(Ui.row([level_label, Ui.pic("coin", 17), coin_label], 7))
+		mute_button = _corner("sound", "main", func():
+			m.set_pref("mute", not bool(m.pref("mute", false)))
+			m.hum(0.0)
+			_mute_icon()
+			m.sound("click"))
+		_mute_icon()
+		bar.add_child(Ui.row([Ui.pic("logo", 20), name_text, Ui.gap(), chip, mute_button, _corner("close", "red", m.close_menu)], 7))
+		bar.gui_input.connect(func(e):
+			if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+				grab = frame.position - get_global_mouse_position() if e.pressed else Vector2.INF
+			elif e is InputEventMouseMotion and grab != Vector2.INF:
+				frame.position = (get_global_mouse_position() + grab).clamp(Vector2(-900, 0), size - Vector2(160, 40)))
+		return bar
+
+	func _corner(id: String, kind: String, action: Callable) -> Button:
+		var b := Button.new()
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(25, 23)
+		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.icon = Ui.glyph(id, 13, Color.WHITE)
+		for s in [["normal", kind], ["hover", kind + "hov"], ["pressed", kind]]:
+			b.add_theme_stylebox_override(s[0], Ui.box(Ui.P[s[1]], Color(1, 1, 1, 0.75), 4, 4, 2))
+		b.pressed.connect(action)
+		return b
+
+	func _mute_icon() -> void:
+		mute_button.icon = Ui.glyph("mute" if bool(m.pref("mute", false)) else "sound", 15, Color.WHITE)
+
+	func build_side() -> void:
+		for c in side.get_children():
+			c.queue_free()
+		nav.clear()
+		for g in groups():
+			var head := PanelContainer.new()
+			head.add_theme_stylebox_override("panel", Ui.box(Ui.P["grp"], Color.TRANSPARENT, [5, 5, 0, 0], 10, 3, true))
+			head.add_child(Ui.text(g[0], 12, "grptxt", true))
+			var items := VBoxContainer.new()
+			items.add_theme_constant_override("separation", 1)
+			var shell := PanelContainer.new()
+			shell.add_theme_stylebox_override("panel", Ui.box(Ui.col("grpbody"), Color.TRANSPARENT, 0, 5, 4))
+			shell.add_child(items)
+			side.add_child(Ui.stack([head, shell], 0))
+			for id in g[1]:
+				var b := NavButton.new()
+				b.m = m
+				b.text = PAGES[id][0]
+				b.set_meta("pic", PAGES[id][1])
+				b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+				b.focus_mode = Control.FOCUS_NONE
+				b.add_theme_constant_override("h_separation", 8)
+				b.paint()
+				b.pressed.connect(func():
+					m.sound("nav")
+					go(id))
+				nav[id] = b
+				items.add_child(b)
+
+	func go(id: String) -> void:
+		if not nav.has(id):
+			id = nav.keys()[0]
+		page = id
+		m.set_pref("page_" + mode, id)
+		for k in nav:
+			nav[k].on = k == id
+			nav[k].paint()
+		if body != null:
+			body.queue_free()
+		game = null
+		m.hold_balance = false
+		m.hum(0.0)
+		m.set_balance(int(m.data.get("coins", m.balance)))
+		body = Pages.make(id)
+		body.m = m
+		body.w = self
+		body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		body.add_theme_constant_override("separation", 10)
+		holder.add_child(body)
+		body.build()
+		body.modulate.a = 0.0
+		body.create_tween().tween_property(body, "modulate:a", 1.0, 0.12)
+		usual = ""
+		hint("")
+
+	func shut() -> void:
+		m.close_menu()
+
+	func appear(want: String) -> void:
+		if _fade != null:
+			_fade.kill()
+		set_meta("closing", false)
+		visible = true
+		if nav.keys() != _wanted():
+			build_side()
+			page = ""
+		show_balance()
+		frame.position = ((size if size.x > 0.0 else Vector2(1280, 720)) - frame.custom_minimum_size) / 2.0
+		frame.pivot_offset = frame.custom_minimum_size / 2.0
+		go(want if want != "" else (page if page != "" else str(m.pref("page_" + mode, groups()[0][1][0]))))
+		frame.scale = Vector2.ONE * 0.96
+		modulate.a = 0.0
+		var tw := create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		tw.tween_property(frame, "scale", Vector2.ONE, 0.16)
+		tw.tween_property(self, "modulate:a", 1.0, 0.12)
+		if not m.challenge.is_empty():
+			show_challenge()
+
+	func _wanted() -> Array:
+		var out := []
+		for g in groups():
+			out.append_array(g[1])
+		return out
+
+	func vanish() -> void:
+		end_ask()
+		set_meta("closing", true)
+		if _fade != null:
+			_fade.kill()
+		_fade = create_tween()
+		_fade.tween_property(self, "modulate:a", 0.0, 0.1)
+		_fade.tween_callback(func(): visible = false)
+		if body != null:
+			body.queue_free()
+			body = null
+		game = null
+
+	# The server changed or was left: go back to a page that still makes sense.
+	func reset() -> void:
+		build_side()
+		if visible:
+			go("home" if nav.has("home") else "")
+		show_balance()
+
+	func refresh(topic: String) -> void:
+		if not visible:
+			return
+		if topic == "me":
+			show_balance()
+			if nav.keys() != _wanted():
+				build_side()
+				go(page)
+				return
+		if body != null:
+			body.refresh(topic)
+
+	func hint(t: String) -> void:
+		if t != "":
+			status.text = t
+		else:
+			status.text = usual if usual != "" else "F6 opens and closes your menu. Esc closes any window."
+
+	func _process(delta: float) -> void:
+		if not visible:
+			return
+		var goal := float(m.balance)
+		if shown_coins != goal:
+			if shown_coins < 0.0:
+				shown_coins = goal
+			else:
+				shown_coins = move_toward(shown_coins, goal, maxf(absf(goal - shown_coins) * delta * 7.0, delta * 40.0))
+			coin_label.text = Ui.commas(roundi(shown_coins))
+		status_right.text = "%d fps" % roundi(Engine.get_frames_per_second())
+
+	func show_balance() -> void:
+		var chip: Control = coin_label.get_parent().get_parent()
+		chip.visible = m.on_wj() and m.balance >= 0 and mode == "player"
+		level_label.text = "Level %d" % int(m.data.get("me", {}).get("lvl", 1))
+
+	func console(line: String, colour := "text") -> void:
+		lines.append([line, colour])
+		if lines.size() > 200:
+			lines = lines.slice(-150)
+		if body != null and body is ConsolePage:
+			body.refresh("line")
+
+	func toast(line: String) -> void:
+		if bubble_tween != null:
+			bubble_tween.kill()
+		bubble_text.text = line
+		bubble.reset_size()
+		bubble.position = Vector2(frame.position.x + 192 + (frame.size.x - 192 - 390) / 2.0, frame.position.y + frame.size.y - 92)
+		bubble_tween = create_tween()
+		bubble_tween.tween_property(bubble, "modulate:a", 1.0, 0.1)
+		bubble_tween.tween_interval(clampf(line.length() * 0.06, 2.0, 6.0))
+		bubble_tween.tween_property(bubble, "modulate:a", 0.0, 0.4)
+
+	# A question over the page. inside is any control; done is called when OK is pressed.
+	func ask(title: String, inside: Control, ok: String, done: Callable, kind := "main", cancel := "Cancel", undone := Callable()) -> void:
+		end_ask()
+		ask_box = Control.new()
+		ask_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		ask_box.mouse_filter = Control.MOUSE_FILTER_STOP
+		var dim := ColorRect.new()
+		dim.color = Color(0, 0, 0, 0.35)
+		dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		ask_box.add_child(dim)
+		var mid := CenterContainer.new()
+		mid.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		ask_box.add_child(mid)
+		var card := VBoxContainer.new()
+		card.custom_minimum_size.x = 400
+		mid.add_child(card)
+		var inner := Ui.panel(title, card)
+		inner.add_theme_constant_override("separation", 12)
+		inner.add_child(inside)
+		var p := Page.new()
+		p.m = m
+		p.w = self
+		p.visible = false
+		ask_box.add_child(p)
+		inner.add_child(Ui.row([Ui.gap(), p.button(ok, func():
+			end_ask()
+			done.call(), kind), p.button(cancel, func():
+			end_ask()
+			if undone.is_valid():
+				undone.call())]))
+		add_child(ask_box)
+
+	func end_ask() -> void:
+		if ask_box != null:
+			ask_box.queue_free()
+			ask_box = null
+
+	func show_challenge() -> void:
+		var d: Dictionary = m.challenge
+		if d.is_empty():
+			return
+		if d.has("rps"):
+			go("duel")
+			duel_news("rps", {"opp": d.opp, "bet": d.bet})
+			m.challenge = {}
+			return
+		if Time.get_ticks_msec() - int(d.at) > 55000:
+			m.challenge = {}
+			return
+		ask("%s challenges you" % d["from"], Ui.para("%s for %s coins. %s" % [DUELS.get(d.kind, ["A game", ""])[0], Ui.commas(int(d.bet)), DUELS.get(d.kind, ["", ""])[1]], "text"), "Accept", func():
+			m.challenge = {}
+			go("duel")
+			body.waiting(d)
+			m.wj("duel yes"), "go", "Decline", func():
+			m.challenge = {}
+			m.wj("duel no"))
+
+	func duel_news(topic: String, d: Dictionary) -> bool:
+		if not body is DuelPage:
+			if topic == "duelmsg":
+				toast(str(d.get("t", "")))
+				return true
+			go("duel")
+		body.news(topic, d)
+		return true
+
+
+# Pop-ups in the corner, like the speech bubbles from the notification area.
+class Popups extends VBoxContainer:
+	var m
+
+	func _ready() -> void:
+		set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+		offset_left = -336
+		offset_right = -16
+		offset_bottom = -120
+		offset_top = -400
+		alignment = BoxContainer.ALIGNMENT_END
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	# Bottom right in play. Bottom left while the menu is open, so its buttons stay clear.
+	# Top right on the results screen, the one corner the scores and newspaper leave free.
+	func _process(_d: float) -> void:
+		var at := Rect2(-336, -400, 320, 280)
+		var results := on_results()
+		if m.win != null and m.win.visible:
+			at = Rect2(66.0 - size_of().x, -338, 320, 280)
+		elif results:
+			var under: float = m.feed_box.get_combined_minimum_size().y if is_instance_valid(m.feed_box) else 0.0
+			at = Rect2(-254, 84.0 + under - size_of().y, 240, 280)
+		alignment = BoxContainer.ALIGNMENT_BEGIN if results and at.size.x == 240.0 else BoxContainer.ALIGNMENT_END
+		if offset_left != at.position.x or offset_top != at.position.y:
+			offset_left = at.position.x
+			offset_top = at.position.y
+			offset_right = at.end.x
+			offset_bottom = at.end.y
+
+	func on_results() -> bool:
+		var level = Globals.get_level() if Globals.main != null else null
+		if level == null or not is_instance_valid(level.gamemode):
+			return false
+		for screen in ["interface/win_screen", "interface/finalwin_screen"]:
+			var s = level.gamemode.get_node_or_null(screen)
+			if s != null and s.is_visible_in_tree():
+				return true
+		return false
+
+	func size_of() -> Vector2:
+		return get_viewport_rect().size
+
+	func show_one(pic_id: String, head: String, body: String, stay: float, tint: Color) -> void:
+		while get_child_count() >= 4:
+			get_child(0).free()
+		var p := PanelContainer.new()
+		p.theme = Ui.make_theme()
+		var back := Ui.box(["ffffff", 0.0, "ffffe1", 0.4, "f7f3c8", 1.0], Color("7a7a66"), 7, 12, 9)
+		back.shadow = StyleBoxFlat.new()
+		back.shadow.bg_color = Color(0, 0, 0, 0.1)
+		back.shadow.shadow_color = Color(0, 0, 0, 0.3)
+		back.shadow.shadow_size = 6
+		back.shadow.set_corner_radius_all(7)
+		p.add_theme_stylebox_override("panel", back)
+		var pic_c := tint if tint.a > 0.0 else Color("0a54cc")
+		var title := Ui.text(head, 13, tint.darkened(0.25) if tint.a > 0.0 else Color("0a3a96"), true)
+		title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		var words := Ui.para(body, Color("1a1a1a"))
+		p.add_child(Ui.row([Ui.pic(pic_id, 26, pic_c), Ui.wide(Ui.stack([title, words], 1))], 10))
+		p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(p)
+		p.modulate.a = 0.0
+		var tw := p.create_tween()
+		tw.tween_property(p, "modulate:a", 1.0, 0.18)
+		tw.tween_interval(stay)
+		tw.tween_property(p, "modulate:a", 0.0, 0.5)
+		tw.tween_callback(p.queue_free)
+
+
+# =============================================================================
+# Games
+# =============================================================================
+
+# Where a game is drawn. The page asks the server, then hands the answer to answer(); the
+# animation plays and calls finished() once the result may be seen.
+class Stage extends Control:
+	var m
+	var w
+	var home                    # the games page
+	var id := ""
+	var picks: Array = []       # [value, label, colour name]
+	var several := false        # more than one may be in the air
+	var asking := 0             # answers still to come
+	var waited := 0.0
+	var t := 0.0
+	var word := "PLAY"
+
+	func _ready() -> void:
+		custom_minimum_size = Vector2(610, 316)
+		size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		size_flags_vertical = Control.SIZE_EXPAND_FILL
+		clip_contents = true
+		set_up()
+
+	func set_up() -> void:
+		pass
+
+	func rules() -> Array:
+		return []
+
+	func busy() -> bool:
+		return asking > 0
+
+	func start(_bet: int, _pick: String) -> void:
+		pass
+
+	func takes(d: Dictionary) -> bool:
+		return str(d.get("g", "")) == id and asking > 0
+
+	func answer(d: Dictionary) -> void:
+		asking = maxi(asking - 1, 0)
+		waited = 0.0
+		if d.has("err"):
+			cancel()
+			home.refused(str(d.err))
+		else:
+			play_out(d)
+
+	func play_out(_d: Dictionary) -> void:
+		pass
+
+	func cancel() -> void:
+		pass
+
+	func news(_topic: String, _d: Dictionary) -> bool:
+		return false
+
+	func step(_delta: float) -> void:
+		pass
+
+	func _process(delta: float) -> void:
+		t += delta
+		if asking > 0:
+			waited += delta
+			if waited > 6.0:
+				waited = 0.0
+				asking = 0
+				cancel()
+				home.refused("The server didn't answer. Your coins are safe.")
+		step(minf(delta, 0.2))
+		queue_redraw()
+
+	# --- drawing helpers ---
+
+	func felt(a := Color("0f7a3d"), b := Color("07441f")) -> void:
+		draw_texture_rect(Ui.grad([a.to_html(false), 0.0, b.to_html(false), 1.0]), Rect2(Vector2.ZERO, size), false)
+
+	func say(at: Vector2, s: String, px := 14, c := Color.WHITE, heavy := true, shadow := true) -> void:
+		var f := Ui.font(heavy)
+		var wide_px := f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
+		var p := Vector2(at.x - wide_px / 2.0, at.y + px * 0.36)
+		if shadow:
+			draw_string(f, p + Vector2(1, 1.5), s, HORIZONTAL_ALIGNMENT_LEFT, -1, px, Color(0, 0, 0, 0.45))
+		draw_string(f, p, s, HORIZONTAL_ALIGNMENT_LEFT, -1, px, c)
+
+	func plate(r: Rect2, fill, edge := Color.TRANSPARENT, radius = 6) -> void:
+		draw_style_box(Ui.box(fill, edge, radius, 0, 0), r)
+
+	func oval(at: Vector2, rx: float, ry: float, c: Color) -> void:
+		var pts := PackedVector2Array()
+		for i in 28:
+			pts.append(at + Vector2(cos(i / 28.0 * TAU) * rx, sin(i / 28.0 * TAU) * ry))
+		draw_colored_polygon(pts, c)
+
+
+# Coins, rays and the amount won, over the top of a stage.
+class Sparkle extends Control:
+	var bits: Array = []
+	var words: Array = []
+	var glow := 0.0
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	func shower(n: int) -> void:
+		for i in n:
+			bits.append({"p": Vector2(size.x / 2.0 + randf_range(-60, 60), size.y * 0.62), "v": Vector2(randf_range(-330, 330), randf_range(-560, -260)), "a": randf() * TAU, "s": randf_range(5.0, 11.0), "w": randf_range(0.0, 0.25)})
+
+	func say(s: String, c: Color, big := false) -> void:
+		words.append({"s": s, "c": c, "t": 0.0, "px": 44 if big else 30})
+
+	func _process(delta: float) -> void:
+		glow = maxf(glow - delta * 0.7, 0.0)
+		for b in bits:
+			b.w -= delta
+			if b.w <= 0.0:
+				b.v.y += 1150.0 * delta
+				b.p += b.v * delta
+				b.a += delta * 11.0
+		bits = bits.filter(func(b): return b.p.y < size.y + 30.0)
+		for x in words:
+			x.t += delta
+		words = words.filter(func(x): return x.t < 1.7)
+		if not bits.is_empty() or not words.is_empty() or glow > 0.0:
+			queue_redraw()
+		elif glow == 0.0 and has_meta("drawn"):
+			remove_meta("drawn")
+			queue_redraw()
+
+	func _draw() -> void:
+		if not bits.is_empty() or not words.is_empty() or glow > 0.0:
+			set_meta("drawn", true)
+		if glow > 0.0:
+			var mid := size / 2.0
+			for i in 14:
+				var a := i / 14.0 * TAU + Time.get_ticks_msec() / 2200.0
+				draw_colored_polygon(PackedVector2Array([mid, mid + Vector2.from_angle(a) * 700.0, mid + Vector2.from_angle(a + 0.2) * 700.0]), Color(1.0, 0.9, 0.4, 0.2 * glow))
+		for b in bits:
+			if b.w > 0.0:
+				continue
+			draw_set_transform(b.p, 0.0, Vector2(maxf(absf(cos(b.a)), 0.12), 1.0))
+			draw_circle(Vector2.ZERO, b.s, Color("a86f00"))
+			draw_circle(Vector2(0, -0.8), b.s * 0.92, Color("ffd447"))
+			draw_circle(Vector2(0, -0.8), b.s * 0.58, Color("f2b012"))
+		draw_set_transform(Vector2.ZERO)
+		for x in words:
+			var grow := minf(x.t / 0.16, 1.0)
+			var px := int(x.px * (0.6 + 0.4 * grow + 0.12 * sin(grow * PI)))
+			var f := Ui.font(true)
+			var p := Vector2(size.x / 2.0 - f.get_string_size(x.s, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x / 2.0, size.y * 0.5 - x.t * 36.0)
+			var c: Color = x.c
+			c.a = clampf((1.7 - x.t) / 0.5, 0.0, 1.0)
+			draw_string_outline(f, p, x.s, HORIZONTAL_ALIGNMENT_LEFT, -1, px, 9, Color(0.05, 0.05, 0.1, c.a * 0.85))
+			draw_string(f, p, x.s, HORIZONTAL_ALIGNMENT_LEFT, -1, px, c)
+
+
+class CoinStage extends Stage:
+	var spin := 0.0
+	var up := 0.0
+	var state := 0              # 0 resting, 1 in the air, 2 coming down
+	var from := 0.0
+	var to := 0.0
+	var fall := 0.0
+	var d := {}
+	var mine := "heads"
+
+	func set_up() -> void:
+		id = "flip"
+		word = "FLIP"
+		picks = [["heads", "Heads", "main"], ["tails", "Tails", "main"]]
+
+	func rules() -> Array:
+		return [["Call it right", "x2"]]
+
+	func busy() -> bool:
+		return state != 0
+
+	func start(_bet: int, pick: String) -> void:
+		mine = pick
+		state = 1
+		fall = 0.0
+		m.sound("flip")
+
+	func play_out(r: Dictionary) -> void:
+		d = r
+
+	func cancel() -> void:
+		state = 0
+		spin = 0.0
+
+	func step(delta: float) -> void:
+		if state == 1:
+			fall += delta
+			spin += delta * 19.0
+			up = minf(up + delta * 3.6, 1.0)
+			if not d.is_empty() and fall > 0.55:
+				state = 2
+				fall = 0.0
+				from = spin
+				to = ceilf((spin + TAU * 2.0) / TAU) * TAU + (0.0 if d.r == "heads" else PI)
+		elif state == 2:
+			fall += delta / 0.8
+			var p := minf(fall, 1.0)
+			spin = lerpf(from, to, 1.0 - pow(1.0 - p, 1.7))
+			up = 1.0 - p * p
+			if fall >= 1.0:
+				m.sound("thunk", 1.7, 0.7)
+				state = 0
+				spin = 0.0 if d.r == "heads" else PI
+				var r := d
+				d = {}
+				home.finished(r)
+
+	func _draw() -> void:
+		felt()
+		var ground := Vector2(size.x / 2.0, size.y * 0.72)
+		oval(ground + Vector2(0, 44), 92.0 - up * 40.0, 17.0 - up * 7.0, Color(0, 0, 0, 0.38 - up * 0.2))
+		var at := ground - Vector2(0, up * 145.0 + (sin(t * 2.0) * 2.0 if state == 0 else 0.0))
+		var squash := cos(spin) if state != 0 else cos(spin) * 0.82
+		var r := 66.0
+		for i in 9:
+			draw_set_transform(at + Vector2(0, (9 - i) * absf(sin(spin)) * 1.5 + (9 - i) * 0.6), 0.0, Vector2(1.0, maxf(absf(squash), 0.05)))
+			draw_circle(Vector2.ZERO, r, Color("9b6800") if i % 2 else Color("b87d00"))
+		draw_set_transform(at, 0.0, Vector2(1.0, maxf(absf(squash), 0.05)))
+		draw_circle(Vector2.ZERO, r, Color("ffd447"))
+		draw_circle(Vector2.ZERO, r - 8.0, Color("eeb01a"))
+		draw_arc(Vector2.ZERO, r - 8.0, 0.0, TAU, 48, Color("fff0a8"), 2.0, true)
+		for i in 28:
+			draw_circle(Vector2.from_angle(i / 28.0 * TAU) * (r - 4.0), 1.3, Color("b87d00"))
+		say(Vector2(0, -2), "H" if squash > 0.0 else "T", 62, Color("fff6cc"))
+		draw_set_transform(Vector2.ZERO)
+		for side in [["HEADS", 0.13, "heads"], ["TAILS", 0.87, "tails"]]:
+			var lit: bool = home.pick == side[2]
+			plate(Rect2(size.x * side[1] - 48.0, size.y * 0.5 - 16.0, 96, 32), Color(0, 0, 0, 0.42 if lit else 0.18), Color("ffd447") if lit else Color.TRANSPARENT, 16)
+			say(Vector2(size.x * side[1], size.y * 0.5), side[0], 15, Color("ffe38a") if lit else Color(1, 1, 1, 0.6))
+
+
+class SlotStage extends Stage:
+	const FACES := ["7", "BAR", "BELL", "CHRY", "LMN"]
+	var strips: Array = []
+	var at := [0.0, 0.0, 0.0]
+	var mode := [0, 0, 0]       # 0 still, 1 spinning, 2 stopping
+	var from := [0.0, 0.0, 0.0]
+	var to := [0.0, 0.0, 0.0]
+	var when := [0.0, 0.0, 0.0]
+	var long := [0.6, 0.6, 0.6]
+	var clock := 0.0
+	var d := {}
+	var flash := 0.0
+	var lever := 0.0
+
+	func set_up() -> void:
+		id = "slots"
+		word = "SPIN"
+		for r in 3:
+			var s := []
+			for i in 3:
+				var f := FACES.duplicate()
+				f.shuffle()
+				s.append_array(f)
+			strips.append(s)
+
+	func rules() -> Array:
+		return [["Three sevens", "x20 + jackpot"], ["Any other three", "x5"], ["Two cherries", "x2"], ["One cherry", "bet back"]]
+
+	func busy() -> bool:
+		return mode != [0, 0, 0]
+
+	func start(_bet: int, _pick: String) -> void:
+		mode = [1, 1, 1]
+		clock = 0.0
+		lever = 1.0
+		flash = 0.0
+		m.sound("thunk")
+
+	func play_out(r: Dictionary) -> void:
+		d = r
+
+	func cancel() -> void:
+		mode = [0, 0, 0]
+		for i in 3:
+			at[i] = roundf(at[i])
+
+	func step(delta: float) -> void:
+		lever = maxf(lever - delta * 2.5, 0.0)
+		flash = maxf(flash - delta, 0.0)
+		if not busy():
+			return
+		clock += delta
+		for i in 3:
+			if mode[i] == 1:
+				var before := floorf(at[i])
+				at[i] += delta * 21.0
+				if floorf(at[i]) != before and i == 0:
+					m.sound("tick", 0.8, 0.3)
+				# Each reel stops after the one before; the last keeps you waiting if the first two match.
+				if not d.is_empty() and clock > 0.6 + i * 0.38 and (i == 0 or mode[i - 1] == 0):
+					var target := int(at[i]) + 5
+					while strips[i][posmod(target, 15)] != d.reels[i]:
+						target += 1
+					var tease: bool = i == 2 and d.reels[0] == d.reels[1]
+					from[i] = at[i]
+					if tease:
+						target += 15
+					to[i] = float(target)
+					long[i] = 1.9 if tease else 0.42
+					when[i] = 0.0
+					mode[i] = 2
+			elif mode[i] == 2:
+				when[i] += delta / long[i]
+				var p := minf(when[i], 1.0)
+				var before := floorf(at[i])
+				at[i] = lerpf(from[i], to[i], 1.0 - pow(1.0 - p, 2.4)) + sin(p * PI) * 0.25 * p
+				if long[i] > 1.0 and floorf(at[i]) != before:
+					m.sound("tick", 1.0 + p * 0.5, 0.8)
+				if when[i] >= 1.0:
+					at[i] = to[i]
+					mode[i] = 0
+					m.sound("thunk", 1.0 + i * 0.12)
+		if not busy():
+			var r := d
+			d = {}
+			flash = 2.2 if int(r.net) > 0 else 0.0
+			home.finished(r)
+
+	func _draw() -> void:
+		felt(Color("7a1420"), Color("360810"))
+		var cab := Rect2(size.x / 2.0 - 176.0, 14, 352, size.y - 28)
+		plate(cab.grow(5), Color("5b0d15"), Color("ffcf5a"), 16)
+		plate(cab, ["e8394b", 0.0, "a8182a", 0.5, "7d0f1e", 1.0], Color.TRANSPARENT, 13)
+		var frame := Rect2(cab.position.x + 26, cab.position.y + 42, 300, cab.size.y - 66)
+		var cell := frame.size.y / 3.0
+		var mid := frame.get_center().y
+		for i in 3:
+			var x := frame.position.x + i * 100.0
+			var window := Rect2(x + 2, frame.position.y, 96, frame.size.y)
+			draw_texture_rect(Ui.grad(["a9a698", 0.0, "fffef6", 0.3, "ffffff", 0.7, "a9a698", 1.0]), window, false)
+			var base := floorf(at[i])
+			for k in range(-2, 3):
+				var y: float = mid + (base + k - at[i]) * -cell
+				var fade := 1.0 if mode[i] != 1 else 0.75
+				if absf(y - mid) < frame.size.y / 2.0 + 40.0:
+					var px := 72.0
+					var r := Rect2(x + 50 - px / 2.0, y - px / 2.0, px, px)
+					if mode[i] == 1:
+						draw_texture_rect(Ui.glyph(strips[i][posmod(int(base) + k, 15)], 72), r.grow_individual(0, 16, 0, 16), false, Color(1, 1, 1, 0.35))
+					draw_texture_rect(Ui.glyph(strips[i][posmod(int(base) + k, 15)], 72), r, false, Color(1, 1, 1, fade))
+		# Cover what spills out above and below the window.
+		plate(Rect2(cab.position, Vector2(cab.size.x, 42)), ["e8394b", 0.0, "c42a3b", 1.0], Color.TRANSPARENT, [13, 13, 0, 0])
+		plate(Rect2(cab.position.x, frame.end.y, cab.size.x, cab.end.y - frame.end.y), ["8a1322", 0.0, "7d0f1e", 1.0], Color.TRANSPARENT, [0, 0, 13, 13])
+		draw_rect(Rect2(0, 0, size.x, cab.position.y - 5), Color("7a1420"))
+		draw_rect(Rect2(0, cab.end.y + 5, size.x, 9), Color("360810"))
+		say(Vector2(size.x / 2.0, cab.position.y + 22), "LUCKY SEVENS", 17, Color("ffe38a"))
+		for i in 4:
+			draw_rect(Rect2(frame.position.x + i * 100.0 - 2, frame.position.y, 4, frame.size.y), Color("c9962e"))
+		draw_rect(frame.grow(2), Color("ffcf5a"), false, 5.0)
+		for edge in [[frame.position.y, 1.0], [frame.end.y, -1.0]]:
+			for s in 12:
+				draw_rect(Rect2(frame.position.x, edge[0] + (s if edge[1] > 0 else -s - 1), frame.size.x, 1), Color(0, 0, 0, 0.5 * (1.0 - s / 12.0)))
+		for i in 40:
+			var p := i / 40.0 * 4.0
+			var side := int(p)
+			var q := p - side
+			var spot: Vector2 = [Vector2(q, 0), Vector2(1, q), Vector2(1.0 - q, 1), Vector2(0, 1.0 - q)][side]
+			var lit := (i + int(t * (12.0 if flash > 0.0 or busy() else 3.0))) % 4 == 0 or flash > 0.0 and int(t * 8.0) % 2 == 0
+			draw_circle(cab.position + spot * cab.size, 3.4, Color("fff2b0") if lit else Color("8c5a1a"))
+		var on := flash > 0.0 and int(t * 8.0) % 2 == 0
+		draw_line(Vector2(frame.position.x - 8, mid), Vector2(frame.end.x + 8, mid), Color("ffef8a") if on else Color(0.85, 0.1, 0.15, 0.55), 4.0 if on else 2.0)
+		if on:
+			draw_rect(Rect2(frame.position.x, mid - cell / 2.0, frame.size.x, cell), Color(1, 0.9, 0.3, 0.25))
+		# The arm on the side.
+		var pivot := Vector2(cab.end.x + 14, size.y * 0.58)
+		var knob := pivot + Vector2(16, lerpf(-96.0, 66.0, sin(minf(lever, 1.0) * PI)))
+		plate(Rect2(cab.end.x + 3, pivot.y - 20, 18, 40), Color("c9a24a"), Color("6d5216"), 4)
+		draw_line(pivot, knob, Color("dfe3ea"), 7.0, true)
+		draw_circle(knob, 14, Color("7d0f1e"))
+		draw_circle(knob - Vector2(1, 1), 13, Color("e8394b"))
+		draw_circle(knob - Vector2(4, 5), 4, Color("ffb3bb"))
+
+
+class DiceStage extends Stage:
+	var state := 0
+	var clock := 0.0
+	var d := {}
+	var face := [3, 4]
+	var turn := [0.0, 0.0]
+	var hop := 0.0
+	var sum := ""
+
+	func set_up() -> void:
+		id = "dice"
+		word = "ROLL"
+
+	func rules() -> Array:
+		return [["Doubles", "x3"], ["Total of 7 or 11", "x2"]]
+
+	func busy() -> bool:
+		return state != 0
+
+	func start(_bet: int, _pick: String) -> void:
+		state = 1
+		clock = 0.0
+		sum = ""
+		m.sound("roll")
+
+	func play_out(r: Dictionary) -> void:
+		d = r
+
+	func cancel() -> void:
+		state = 0
+		hop = 0.0
+
+	func step(delta: float) -> void:
+		if state == 0:
+			return
+		clock += delta
+		if state == 1:
+			hop = absf(sin(clock * 9.0)) * 60.0
+			for i in 2:
+				turn[i] += delta * (15.0 if i == 0 else -13.0)
+				if int(clock * 15.0) != int((clock - delta) * 15.0):
+					face[i] = randi() % 6 + 1
+			if int(clock * 2.8) != int((clock - delta) * 2.8):
+				m.sound("roll", randf_range(0.9, 1.2), 0.8)
+			if not d.is_empty() and clock > 0.75:
+				state = 2
+				clock = 0.0
+				face = [int(d.a), int(d.b)]
+				for i in 2:
+					turn[i] = fposmod(turn[i], TAU) - (TAU if i == 0 else 0.0)
+				m.sound("roll", 0.85)
+		else:
+			var p := minf(clock / 0.62, 1.0)
+			hop = 46.0 * absf(sin(p * PI * 2.0)) * (1.0 - p)
+			turn[0] = lerpf(turn[0], 0.14, p * 0.3)
+			turn[1] = lerpf(turn[1], -0.1, p * 0.3)
+			if clock > 0.7:
+				state = 0
+				turn = [0.14, -0.1]
+				hop = 0.0
+				sum = "%d + %d = %d" % [face[0], face[1], face[0] + face[1]]
+				var r := d
+				d = {}
+				home.finished(r)
+
+	func _draw() -> void:
+		felt()
+		draw_arc(size / 2.0 + Vector2(0, 26), 190, PI * 0.15, PI * 0.85, 40, Color(1, 1, 1, 0.1), 3.0, true)
+		for i in 2:
+			var at := Vector2(size.x / 2.0 + (-82.0 if i == 0 else 82.0), size.y * 0.5)
+			oval(at + Vector2(0, 66), 52.0 - hop * 0.25, 11.0, Color(0, 0, 0, 0.36))
+			at.y -= hop
+			draw_set_transform(at, turn[i])
+			plate(Rect2(-49, -45, 98, 98), Color("b9b4a4"), Color.TRANSPARENT, 17)
+			plate(Rect2(-49, -49, 98, 98), ["ffffff", 0.0, "f3efe2", 0.7, "ddd7c4", 1.0], Color("c9c2ae"), 17)
+			for p in {1: [[0, 0]], 2: [[-1, -1], [1, 1]], 3: [[-1, -1], [0, 0], [1, 1]], 4: [[-1, -1], [1, -1], [-1, 1], [1, 1]], 5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]], 6: [[-1, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]]}[face[i]]:
+				draw_circle(Vector2(p[0], p[1]) * 26.0, 10.0 if face[i] > 1 else 14.0, Color("c2182b") if face[i] == 1 else Color("23262e"))
+				draw_circle(Vector2(p[0], p[1]) * 26.0 + Vector2(1.5, 2), 7.0 if face[i] > 1 else 10.0, Color("e23a4c") if face[i] == 1 else Color("3b404c"))
+			draw_set_transform(Vector2.ZERO)
+		if sum != "":
+			say(Vector2(size.x / 2.0, size.y - 34), sum, 20, Color("ffe38a"))
+
+
+class RouletteStage extends Stage:
+	const ORDER := [0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26]
+	const RED := [1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]
+	var wheel := 0.0
+	var ball := 0.0
+	var out := 1.0
+	var state := 0
+	var clock := 0.0
+	var swing := 0.0
+	var d := {}
+	var spots := {}            # pick -> where it is on the table
+	var last := -1
+	var past: Array = []
+
+	func set_up() -> void:
+		id = "roulette"
+		word = "SPIN"
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+	func rules() -> Array:
+		return [["Red or black", "x2"], ["Any number", "x36"], ["Green zero", "x36"]]
+
+	func busy() -> bool:
+		return state != 0
+
+	func start(_bet: int, _pick: String) -> void:
+		state = 1
+		clock = 0.0
+		last = -1
+
+	func play_out(r: Dictionary) -> void:
+		d = r
+
+	func cancel() -> void:
+		state = 0
+
+	func pocket(n: int) -> float:
+		return ORDER.find(n) / 37.0 * TAU
+
+	func step(delta: float) -> void:
+		wheel = fposmod(wheel + delta * (1.1 if state else 0.25), TAU)
+		if state == 0:
+			if last >= 0:
+				ball = wheel + pocket(last)
+			return
+		clock += delta
+		if state == 1:
+			ball -= delta * 9.5
+			out = minf(out + delta * 4.0, 1.0)
+			if int(clock * 9.0) != int((clock - delta) * 9.0):
+				m.sound("tick", 0.7, 0.25)
+			if not d.is_empty() and clock > 0.7:
+				state = 2
+				clock = 0.0
+				# Lands on the right pocket of a wheel that is still turning.
+				var end := pocket(int(d.n))
+				swing = fposmod(ball - wheel - end, TAU) + TAU * 5.0
+		else:
+			var p := minf(clock / 3.1, 1.0)
+			var before := ball - wheel
+			ball = wheel + pocket(int(d.n)) + swing * pow(1.0 - p, 2.2)
+			out = 1.0 if p < 0.62 else maxf(1.0 - (p - 0.62) / 0.3, 0.0) + absf(sin((p - 0.62) * 34.0)) * 0.22 * maxf(1.0 - p, 0.0) * 2.6
+			if p > 0.5 and int(before / TAU * 37.0) != int((ball - wheel) / TAU * 37.0):
+				m.sound("tick", 1.2, 0.7)
+			if clock > 3.3:
+				state = 0
+				out = 0.0
+				last = int(d.n)
+				past.push_front(last)
+				if past.size() > 9:
+					past.resize(9)
+				var r := d
+				d = {}
+				home.finished(r)
+
+	func tint(n: int) -> Color:
+		return Color("1d9145") if n == 0 else (Color("c8202f") if RED.has(n) else Color("20232b"))
+
+	func _draw() -> void:
+		felt()
+		var r := minf(size.y / 2.0 - 34.0, 142.0)
+		var c := Vector2(r + 20, size.y / 2.0)
+		draw_circle(c + Vector2(3, 6), r + 12, Color(0, 0, 0, 0.3))
+		draw_circle(c, r + 12, Color("5a3413"))
+		draw_arc(c, r + 9, 0, TAU, 64, Color("a8713a"), 4.0, true)
+		draw_circle(c, r, Color("2b1808"))
+		for i in 37:
+			var a := wheel + (i - 0.5) / 37.0 * TAU
+			var pts := PackedVector2Array()
+			for k in 4:
+				pts.append(c + Vector2.from_angle(a + k / 3.0 * TAU / 37.0) * (r - 10))
+			for k in 4:
+				pts.append(c + Vector2.from_angle(a + (3 - k) / 3.0 * TAU / 37.0) * (r - 52))
+			draw_colored_polygon(pts, tint(ORDER[i]))
+			draw_line(pts[0], pts[7], Color("d9b25a"), 1.0, true)
+			var mid := wheel + i / 37.0 * TAU
+			draw_set_transform(c + Vector2.from_angle(mid) * (r - 21), mid + PI / 2.0)
+			say(Vector2.ZERO, str(ORDER[i]), 9, Color.WHITE, true, false)
+			draw_set_transform(Vector2.ZERO)
+		draw_circle(c, r - 52, Color("6b3f19"))
+		draw_circle(c, r - 58, Color("8a5526"))
+		for i in 4:
+			var v := Vector2.from_angle(wheel + i * PI / 2.0)
+			draw_line(c, c + v * 48.0, Color("e6c46a"), 5.0, true)
+			draw_circle(c + v * 48.0, 5, Color("f4dc8e"))
+		draw_circle(c, 15, Color("e6c46a"))
+		draw_circle(c - Vector2(3, 3), 7, Color("fff0b8"))
+		if state != 0 or last >= 0:
+			var bp := c + Vector2.from_angle(ball) * lerpf(r - 42, r - 3, clampf(out, 0.0, 1.0))
+			draw_circle(bp + Vector2(1, 2), 6, Color(0, 0, 0, 0.4))
+			draw_circle(bp, 6, Color("f2f4f8"))
+			draw_circle(bp - Vector2(1.5, 1.5), 2.2, Color.WHITE)
+		# The table.
+		var x := c.x + r + 30.0
+		var cw := minf((size.x - x - 14.0) / 12.0, 34.0)
+		var ch := 46.0
+		var y := size.y / 2.0 - 128.0
+		spots.clear()
+		spots["0"] = Rect2(x, y, cw * 12.0, 26)
+		for n in range(1, 37):
+			spots[str(n)] = Rect2(x + ((n - 1) / 3) * cw, y + 28 + (2 - (n - 1) % 3) * ch, cw - 2, ch - 2)
+		var half := cw * 6.0
+		spots["red"] = Rect2(x, y + 32 + ch * 3.0, half - 2, 42)
+		spots["black"] = Rect2(x + half, y + 32 + ch * 3.0, half - 2, 42)
+		for key in spots:
+			var q: Rect2 = spots[key]
+			var chosen: bool = home.pick == key or key == "0" and home.pick == "green"
+			var fill := tint(int(key)) if key.is_valid_int() else (Color("c8202f") if key == "red" else Color("20232b"))
+			var over := q.has_point(get_local_mouse_position())
+			var won: bool = state == 0 and last >= 0 and (key == str(last) or key == ("red" if RED.has(last) else "black") and last > 0)
+			plate(q, fill.lightened(0.18) if over or won and int(t * 5.0) % 2 == 0 else fill, Color("ffe38a") if chosen else Color(1, 1, 1, 0.35), 3)
+			say(q.get_center(), key.to_upper(), 13 if key.is_valid_int() else 15)
+			if chosen:
+				var chip := q.get_center() + (Vector2(q.size.x * 0.34, 0) if q.size.x > 60 else Vector2(0, 4))
+				draw_circle(chip + Vector2(0, 2), 11, Color(0, 0, 0, 0.35))
+				draw_circle(chip, 11, Color("2f6bd8"))
+				for i in 6:
+					draw_arc(chip, 9.5, i / 6.0 * TAU, i / 6.0 * TAU + 0.45, 4, Color.WHITE, 3.0)
+				draw_circle(chip, 6, Color("ffd447"))
+		say(Vector2(x + cw * 6.0, y - 18), "Click where to put your chip", 12, Color(1, 1, 1, 0.8), false)
+		for i in past.size():
+			var q := Rect2(x + i * 27.0, y + 90 + ch * 3.0, 24, 22)
+			plate(q, tint(past[i]), Color(1, 1, 1, 0.8 if i == 0 else 0.25), 3)
+			say(q.get_center(), str(past[i]), 11)
+
+	func _gui_input(e: InputEvent) -> void:
+		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT and state == 0:
+			for key in spots:
+				if spots[key].has_point(e.position):
+					home.set_pick("green" if key == "0" else key)
+					m.sound("tick", 0.6)
+
+
+class PlinkoStage extends Stage:
+	const PAYS := [22.0, 5.0, 2.0, 1.1, 0.7, 0.4, 0.7, 1.1, 2.0, 5.0, 22.0]
+	var balls: Array = []
+	var hits := {}             # pin -> when it was last struck
+	var lit := {}
+
+	func set_up() -> void:
+		id = "plinko"
+		word = "DROP"
+		several = true
+
+	func rules() -> Array:
+		return [["Outer edges", "x22"], ["Next in", "x5"], ["Middle", "x0.4"]]
+
+	func busy() -> bool:
+		return asking + balls.size() >= 6
+
+	func play_out(r: Dictionary) -> void:
+		balls.append({"d": r, "t": 0.0, "j": randf_range(-2.5, 2.5)})
+
+	func floor_y() -> float:
+		return 36.0 + 9.7 * drop_y()
+
+	func gap_x() -> float:
+		return minf(size.x / 12.0, 56.0)
+
+	func drop_y() -> float:
+		return (size.y - 100.0) / 10.0
+
+	func pin(row_n: int, k: float) -> Vector2:
+		return Vector2(size.x / 2.0 + (k - row_n / 2.0) * gap_x(), 36.0 + row_n * drop_y())
+
+	func step(delta: float) -> void:
+		for b in balls:
+			var before := int(b.t)
+			b.t += delta / 0.155
+			if int(b.t) != before and int(b.t) >= 1 and int(b.t) <= 10:
+				var k := 0
+				for i in int(b.t) - 1:
+					k += int(b.d.path[i])
+				hits["%d,%d" % [int(b.t) - 1, k]] = t
+				m.sound("peg", 0.8 + int(b.t) * 0.07 + randf_range(-0.03, 0.03), 0.7)
+		var landed := balls.filter(func(b): return b.t >= 11.3)
+		balls = balls.filter(func(b): return b.t < 11.3)
+		for b in landed:
+			lit[int(b.d.slot)] = t
+			m.sound("thunk", 1.4, 0.5)
+			home.finished(b.d)
+
+	func _draw() -> void:
+		felt(Color("26317a"), Color("0e1236"))
+		for r in 10:
+			for k in r + 1:
+				var p := pin(r, k)
+				var age := t - float(hits.get("%d,%d" % [r, k], -9.0))
+				if age < 0.4:
+					draw_circle(p, 5.0 + age * 24.0, Color(1, 0.9, 0.5, 0.5 * (1.0 - age / 0.4)))
+				draw_circle(p + Vector2(1, 2), 5.5, Color(0, 0, 0, 0.35))
+				draw_circle(p, 5.5, Color("dfe6ff"))
+		var g := gap_x()
+		for i in 11:
+			var x := size.x / 2.0 + (i - 5) * g
+			var drop := 5.0 * maxf(1.0 - (t - float(lit.get(i, -9.0))) / 0.35, 0.0)
+			var edge := absf(i - 5) / 5.0
+			var c := Color("f2c230").lerp(Color("e0263a"), edge)
+			var q := Rect2(x - g / 2.0 + 2, floor_y() + drop, g - 4, 34)
+			plate(q.grow_individual(0, 0, 0, 3), c.darkened(0.45), Color.TRANSPARENT, 5)
+			plate(q, c.lightened(0.35 if drop > 0.0 else 0.0), Color.TRANSPARENT, 5)
+			say(q.get_center(), ("%.1f" % PAYS[i]).trim_suffix(".0") + "x", 12, Color("241a00") if edge < 0.5 else Color.WHITE, true, false)
+		for b in balls:
+			var at := floori(b.t)
+			var f: float = b.t - at
+			var k := 0
+			for i in mini(at - 1, 10):
+				k += int(b.d.path[i])
+			var a := pin(maxi(at - 1, 0), k) - Vector2(0, 10) if at > 0 else Vector2(size.x / 2.0, -14)
+			var z: Vector2
+			if at < 10:
+				z = pin(at, k + (int(b.d.path[at - 1]) if at > 0 else 0)) - Vector2(0, 10)
+			else:
+				a = pin(9, k - (int(b.d.path[9]) if at > 10 else 0)) - Vector2(0, 10) if at == 10 else Vector2(size.x / 2.0 + (int(b.d.slot) - 5) * g, floor_y() - 10)
+				z = Vector2(size.x / 2.0 + (int(b.d.slot) - 5) * g, floor_y() + (-10 if at == 10 else 10))
+			var p := a.lerp(z, f) - Vector2(-b.j * sin(f * PI), sin(f * PI) * (8.0 if at > 0 and at < 11 else 0.0))
+			draw_circle(p + Vector2(1, 3), 8, Color(0, 0, 0, 0.35))
+			draw_circle(p, 8, Color("ff8a2a"))
+			draw_circle(p - Vector2(2.5, 2.5), 3, Color("ffd9b0"))
+
+
+class CrashStage extends Stage:
+	var c := {"s": "idle", "bets": [], "past": []}
+	var since := 0.0            # seconds climbing, or since it blew up
+	var stars: Array = []
+	var smoke: Array = []
+
+	func set_up() -> void:
+		id = "crash"
+		for i in 60:
+			stars.append([Vector2(randf(), randf()), randf_range(0.4, 1.7)])
+		var now = m.data.get("games", {}).get("crash", {})
+		if now is Dictionary and not now.is_empty():
+			c = now
+			if c.s == "running":
+				since = log(maxf(float(c.m), 1.0)) / log(1.12)
+
+	func rules() -> Array:
+		return [["Cash out before it blows", "x what it shows"], ["Growth", "12% a second"], ["Blows up at once", "1 in 25"]]
+
+	func mult() -> float:
+		return pow(1.12, since) if c.s == "running" else float(c.get("m", 1.0))
+
+	func busy() -> bool:
+		return c.s == "running" and not can_cash() or c.s == "betting" and bool(c.get("in", false))
+
+	func can_cash() -> bool:
+		return c.s == "running" and bool(c.get("in", false)) and float(c.get("out", 0.0)) == 0.0
+
+	func label() -> String:
+		if can_cash():
+			return "CASH OUT  x%.2f" % mult()
+		if c.s == "running":
+			return "OUT AT x%.2f" % float(c.out) if float(c.get("out", 0.0)) > 0.0 else "ROUND RUNNING"
+		if c.s == "betting" and bool(c.get("in", false)):
+			return "YOU'RE IN"
+		return "JOIN" if c.s == "betting" else "START A ROUND"
+
+	func play_out(_d: Dictionary) -> void:
+		m.hold_balance = false
+		m.set_balance(int(_d.bal))
+		m.sound("coin")
+
+	func news(topic: String, d: Dictionary) -> bool:
+		if topic != "crash":
+			return false
+		var was: String = c.s
+		var had_out := float(c.get("out", 0.0))
+		c = d
+		if c.s == "running" and was != "running":
+			since = 0.0
+			smoke.clear()
+			m.sound("flip", 0.6)
+		elif c.s == "bust":
+			since = 0.0
+			m.hum(0.0)
+			m.sound("boom")
+			var bet := 0
+			for b in c.bets:
+				if b[0] == m.data.get("me", {}).get("name", ""):
+					bet = int(b[1])
+			if bool(c.get("in", false)):
+				home.note("Crash x%.2f" % float(c.m), int(bet * float(c.out)) - bet if float(c.out) > 0.0 else -bet)
+				if float(c.out) == 0.0:
+					m.sound("lose")
+		if float(c.get("out", 0.0)) > 0.0 and had_out == 0.0 and c.s == "running":
+			m.sound("win")
+			home.sparkle.shower(26)
+			home.sparkle.say("x%.2f" % float(c.out), Color("9dff8a"))
+		return true
+
+	func step(delta: float) -> void:
+		since += delta
+		if c.s == "betting":
+			c.left = maxf(float(c.get("left", 0.0)) - delta, 0.0)
+		if c.s == "running":
+			m.hum(0.6 + log(mult()) * 0.9)
+			if randf() < delta * 40.0:
+				smoke.append([tip(), t])
+		smoke = smoke.filter(func(s): return t - s[1] < 1.1)
+		home.crash_button(self)
+
+	func tip() -> Vector2:
+		var p := minf(since / 9.0, 1.0) if c.s == "running" else 1.0
+		return Vector2(lerpf(70, size.x - 120, p), lerpf(size.y - 52, 74, pow(p, 1.8)))
+
+	func _draw() -> void:
+		var hot: bool = c.s == "bust" and since < 0.25
+		felt(Color("5a1220") if hot else Color("131a4a"), Color("070a1f"))
+		var drift := since * 0.06 * mult() if c.s == "running" else t * 0.004
+		for s in stars:
+			var p := Vector2(fposmod(s[0].x - drift * s[1], 1.0), fposmod(s[0].y + drift * 0.5 * s[1], 1.0)) * size
+			draw_circle(p, s[1], Color(1, 1, 1, 0.35 + 0.3 * sin(t * s[1] * 2.0 + p.x)))
+		for i in 5:
+			draw_line(Vector2(46, size.y - 40 - i * 52), Vector2(size.x - 14, size.y - 40 - i * 52), Color(1, 1, 1, 0.07), 1.0)
+		var end := tip()
+		if c.s == "running" or c.s == "bust":
+			var pts := PackedVector2Array()
+			for i in 41:
+				var q := i / 40.0
+				pts.append(Vector2(lerpf(46, end.x, q), lerpf(size.y - 40, end.y, pow(q, 1.8))))
+			var under := pts.duplicate()
+			under.append(Vector2(end.x, size.y - 40))
+			var line := Color("ff5a5a") if c.s == "bust" else Color("7dff8c")
+			if end.x > 60:
+				draw_colored_polygon(under, Color(line, 0.14))
+			draw_polyline(pts, line, 4.0, true)
+		for s in smoke:
+			var age: float = t - s[1]
+			draw_circle(s[0] + Vector2(-age * 34.0, age * 22.0), 4.0 + age * 13.0, Color(1, 0.8, 0.5, 0.28 * (1.0 - age / 1.1)))
+		if c.s == "bust":
+			for i in 16:
+				var v := Vector2.from_angle(i / 16.0 * TAU + 0.2) * minf(since * 260.0, 120.0 + i % 3 * 26.0)
+				draw_circle(end + v, maxf(9.0 - since * 7.0, 0.0), Color("ffb03a") if i % 2 else Color("ff5a3a"))
+		else:
+			rocket(end if c.s == "running" else Vector2(74, size.y - 58), -0.55 if c.s == "running" else 0.0, c.s == "running")
+		var mid := Vector2(size.x / 2.0, size.y * 0.42)
+		match str(c.s):
+			"running", "bust":
+				say(mid, "x%.2f" % mult(), 58 + int(4.0 * sin(t * 6.0)) if c.s == "running" else 58, Color("ff7a7a") if c.s == "bust" else Color.WHITE)
+				if c.s == "bust":
+					say(mid + Vector2(0, 42), "CRASHED", 20, Color("ffb0b0"))
+			"betting":
+				say(mid, "Taking off in %d" % ceili(float(c.left)), 30)
+			_:
+				say(mid, "Start a round. Everyone here can join.", 18, Color(1, 1, 1, 0.85))
+		var past: Array = c.get("past", [])
+		for i in mini(past.size(), 10):
+			var v := float(past[i])
+			var q := Rect2(14 + i * 56.0, 10, 52, 21)
+			plate(q, Color(0, 0, 0, 0.35), Color.TRANSPARENT, 10)
+			say(q.get_center(), "x%.2f" % v, 11, Color("ff9b9b") if v < 1.5 else (Color("9dc4ff") if v < 5.0 else Color("ffd447")), true, false)
+		var bets: Array = c.get("bets", [])
+		for i in mini(bets.size(), 7):
+			var b = bets[i]
+			var done := float(b[2]) > 0.0
+			var line := "%s  %s%s" % [str(b[0]).left(14), Ui.commas(int(b[1])), "  x%.2f" % float(b[2]) if done else ""]
+			draw_string(Ui.font(), Vector2(size.x - 172, 26 + i * 18), line, HORIZONTAL_ALIGNMENT_RIGHT, 160, 12, Color("9dff8a") if done else Color(1, 1, 1, 0.8))
+
+	func rocket(at: Vector2, lean: float, burning: bool) -> void:
+		draw_set_transform(at, lean + PI / 2.0 + 0.1 if burning else 0.0)
+		if burning:
+			var f := 20.0 + randf() * 14.0
+			draw_colored_polygon(PackedVector2Array([Vector2(-7, 17), Vector2(7, 17), Vector2(0, 17 + f)]), Color("ff8a2a"))
+			draw_colored_polygon(PackedVector2Array([Vector2(-4, 17), Vector2(4, 17), Vector2(0, 17 + f * 0.6)]), Color("ffe98a"))
+		draw_colored_polygon(PackedVector2Array([Vector2(-9, 6), Vector2(-18, 20), Vector2(-8, 17)]), Color("d8482c"))
+		draw_colored_polygon(PackedVector2Array([Vector2(9, 6), Vector2(18, 20), Vector2(8, 17)]), Color("d8482c"))
+		draw_colored_polygon(PackedVector2Array([Vector2(0, -27), Vector2(7, -14), Vector2(10, 2), Vector2(8, 17), Vector2(-8, 17), Vector2(-10, 2), Vector2(-7, -14)]), Color("eef2fa"))
+		draw_colored_polygon(PackedVector2Array([Vector2(0, -27), Vector2(7, -14), Vector2(-7, -14)]), Color("d8482c"))
+		draw_circle(Vector2(0, -3), 5.5, Color("0a54cc"))
+		draw_circle(Vector2(-1.5, -4.5), 2, Color("a9ccff"))
+		draw_set_transform(Vector2.ZERO)
+
+
+class RaceStage extends Stage:
+	const SILKS := ["e23a4c", "2f7df0", "f2b012", "35a344", "a040e6"]
+	var r := {"s": "idle", "pos": [0, 0, 0, 0, 0], "bets": []}
+	var x := [0.0, 0.0, 0.0, 0.0, 0.0]
+	var goal := [0.0, 0.0, 0.0, 0.0, 0.0]
+	var win := 0
+	var hoof := 0.0
+	var ended := 0.0
+	var result := {}
+
+	func set_up() -> void:
+		id = "race"
+		for i in 5:
+			picks.append([str(i + 1), "Horse %d" % (i + 1), "main"])
+		var now = m.data.get("games", {}).get("race", {})
+		if now is Dictionary and not now.is_empty():
+			news("race", now)
+
+	func rules() -> Array:
+		return [["Your horse wins", "x4"], ["Runners", "5, all equal"]]
+
+	func busy() -> bool:
+		return r.s == "running" or win > 0 or r.s == "betting" and int(r.get("mine", 0)) > 0
+
+	func label() -> String:
+		if r.s == "running" or win > 0:
+			return "THEY'RE OFF"
+		if int(r.get("mine", 0)) > 0:
+			return "BACKING %d" % int(r.mine)
+		return "PLACE BET"
+
+	func play_out(d: Dictionary) -> void:
+		m.hold_balance = false
+		m.set_balance(int(d.bal))
+		m.sound("coin")
+
+	func news(topic: String, d: Dictionary) -> bool:
+		if topic == "race":
+			if d.s == "betting" and r.s != "betting":
+				x = [0.0, 0.0, 0.0, 0.0, 0.0]
+				goal = x.duplicate()
+				win = 0
+			r = d
+			if d.s == "running":
+				for i in 5:
+					goal[i] = minf(float(d.pos[i]) / 20.0, 0.97)
+			return true
+		if topic == "racedone":
+			result = d
+			for i in 5:
+				goal[i] = minf(float(d.pos[i]) / 20.0, 0.97) if i + 1 != int(d.win) else 1.0
+			win = int(d.win)
+			ended = 0.0
+			return true
+		return false
+
+	func step(delta: float) -> void:
+		if r.s == "betting":
+			r.left = maxf(float(r.get("left", 0.0)) - delta, 0.0)
+		var moving := false
+		for i in 5:
+			if x[i] < goal[i] - 0.002:
+				moving = true
+				x[i] = move_toward(x[i], goal[i], delta * maxf((goal[i] - x[i]) * 1.5, 0.05))
+		if moving:
+			hoof -= delta
+			if hoof <= 0.0:
+				hoof = 0.3
+				m.sound("hoof", randf_range(0.95, 1.1), 0.8)
+		if win > 0:
+			ended += delta
+			if ended > 1.2 and not result.is_empty():
+				var d := result
+				result = {}
+				r = {"s": "idle", "pos": [0, 0, 0, 0, 0], "bets": []}
+				m.data.get("games", {})["race"] = r
+				m.set_balance(int(d.bal))
+				if int(d.mine) > 0:
+					home.show_result("Horse %d won" % int(d.win), int(d.net))
+			if ended > 4.0:
+				win = 0
+		home.crash_button(self)
+
+	func _draw() -> void:
+		felt(Color("8fd0f5"), Color("4c9e3a"))
+		for i in 26:
+			var px := fposmod(i * 47.0, size.x)
+			draw_circle(Vector2(px, 30 + (i * 13) % 9), 9, Color(["c94f4f", "4f74c9", "e0b84a", "f3f3f3", "8a5ec9"][i % 5], 0.85))
+			draw_circle(Vector2(px, 20 + (i * 13) % 9), 6, Color("f0c9a0"))
+		draw_rect(Rect2(0, 40, size.x, 6), Color("f7f7f2"))
+		var top := 48.0
+		var lane := (size.y - top - 8.0) / 5.0
+		var far := size.x - 96.0
+		for i in 5:
+			var y := top + i * lane
+			draw_rect(Rect2(0, y, size.x, lane - 2), Color("c49a5c") if i % 2 else Color("b98d50"))
+			plate(Rect2(8, y + lane / 2.0 - 12, 24, 24), Color(SILKS[i]), Color.WHITE if home.pick == str(i + 1) else Color.TRANSPARENT, 4)
+			say(Vector2(20, y + lane / 2.0), str(i + 1), 14)
+		for k in 12:
+			draw_rect(Rect2(far + 44 + (k % 2) * 6.0, top + k * (size.y - top - 8.0) / 12.0, 6, (size.y - top - 8.0) / 12.0), Color.WHITE)
+			draw_rect(Rect2(far + 44 + ((k + 1) % 2) * 6.0, top + k * (size.y - top - 8.0) / 12.0, 6, (size.y - top - 8.0) / 12.0), Color("20232b"))
+		for i in 5:
+			horse(Vector2(lerpf(58.0, far + 30.0, x[i]), top + i * lane + lane * 0.5), i, x[i] < goal[i] - 0.002)
+		var cap := ""
+		if r.s == "betting":
+			cap = "Off in %d. Pick a horse." % ceili(float(r.left))
+		elif win > 0 and ended > 0.8:
+			cap = "HORSE %d WINS!" % win
+		elif r.s == "idle":
+			cap = "Pick a horse and place a bet to start a race."
+		if cap != "":
+			var wpx := Ui.font(true).get_string_size(cap, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x + 40.0
+			plate(Rect2(size.x / 2.0 - wpx / 2.0, size.y / 2.0 - 18, wpx, 38), Color(0, 0, 0, 0.62), Color("ffd447"), 19)
+			say(Vector2(size.x / 2.0, size.y / 2.0), cap, 18)
+
+	func horse(p: Vector2, i: int, run: bool) -> void:
+		var beat := t * 13.0 + i * 1.3
+		p.y += sin(beat) * 2.5 if run else 0.0
+		var coat: Color = [Color("6b3d1c"), Color("3a2a22"), Color("8c5426"), Color("a8a29a"), Color("4a2f1f")][i]
+		oval(p + Vector2(2, 20), 25, 4, Color(0, 0, 0, 0.25))
+		for leg in 4:
+			var hip := p + Vector2([-15, -11, 12, 16][leg], 5)
+			var a := sin(beat + [0.0, 0.7, 2.6, 3.3][leg]) * 0.85 if run else 0.0
+			var knee := hip + Vector2(sin(a) * 8.0, cos(a) * 8.0)
+			draw_line(hip, knee, coat.darkened(0.15), 4.5, true)
+			draw_line(knee, knee + Vector2(sin(a * 0.4 - (0.5 if run else 0.0)) * 8.0, 7.5), coat.darkened(0.25), 3.2, true)
+		oval(p, 21, 9.5, coat)
+		draw_colored_polygon(PackedVector2Array([p + Vector2(10, -6), p + Vector2(20, 2), p + Vector2(31, -14), p + Vector2(24, -20)]), coat)
+		oval(p + Vector2(32, -16), 8.5, 4.8, coat)
+		draw_colored_polygon(PackedVector2Array([p + Vector2(25, -20), p + Vector2(27, -26), p + Vector2(30, -19)]), coat)
+		draw_line(p + Vector2(11, -8), p + Vector2(24, -21), coat.darkened(0.45), 3.5, true)
+		draw_circle(p + Vector2(33, -17.5), 1.2, Color.WHITE)
+		var flick := sin(beat * 0.7) * 4.0 if run else 0.0
+		draw_line(p + Vector2(-20, -4), p + Vector2(-31, 2 + flick), coat.darkened(0.45), 4.0, true)
+		draw_colored_polygon(PackedVector2Array([p + Vector2(-8, -9), p + Vector2(6, -9), p + Vector2(8, 3), p + Vector2(-9, 3)]), Color(SILKS[i]))
+		draw_circle(p + Vector2(2, -23), 4.5, Color("f0c9a0"))
+		draw_arc(p + Vector2(2, -24), 5, PI, TAU, 10, Color(SILKS[i]).darkened(0.2), 3.0)
+		draw_line(p + Vector2(0, -18), p + Vector2(-2, -9), Color(SILKS[i]), 7.0, true)
+		say(p + Vector2(-1, -3), str(i + 1), 10)
+
+
+class LotteryStage extends Stage:
+	var g := {}
+	var bits: Array = []
+
+	func set_up() -> void:
+		id = "ticket"
+		word = "BUY"
+		g = m.data.get("games", {})
+		for i in 18:
+			bits.append({"p": Vector2.from_angle(randf() * TAU) * randf() * 60.0, "v": Vector2.from_angle(randf() * TAU) * 180.0, "n": randi() % 49 + 1})
+
+	func rules() -> Array:
+		return [["A ticket costs", "%s coins" % Ui.commas(int(g.get("price", 100)))], ["One ticket wins", "the whole pot"]]
+
+	func play_out(d: Dictionary) -> void:
+		m.hold_balance = false
+		m.set_balance(int(d.bal))
+		m.sound("coin")
+		home.sparkle.say("Good luck!", Color("ffe38a"))
+
+	func news(topic: String, _d: Dictionary) -> bool:
+		if topic == "games":
+			g = m.data.get("games", {})
+		return false
+
+	func step(delta: float) -> void:
+		g = m.data.get("games", g)
+		if g.has("draw"):
+			g.draw = maxf(float(g.draw) - delta, 0.0)
+		for b in bits:
+			b.v.y += 420.0 * delta
+			b.p += b.v * delta
+			if b.p.length() > 74.0:
+				var n: Vector2 = b.p.normalized()
+				b.p = n * 74.0
+				b.v = b.v.bounce(n) * 0.9 + Vector2(randf_range(-50, 50), -randf_range(20, 190))
+
+	func _draw() -> void:
+		felt(Color("5b2a8c"), Color("240c42"))
+		var c := Vector2(size.x * 0.24, size.y * 0.46)
+		draw_colored_polygon(PackedVector2Array([c + Vector2(-54, 128), c + Vector2(54, 128), c + Vector2(26, 80), c + Vector2(-26, 80)]), Color("c9a24a"))
+		draw_circle(c, 92, Color("e6c46a"))
+		draw_circle(c, 86, Color("dff0ff", 0.92))
+		for b in bits:
+			var bc := Color.from_hsv(b.n / 49.0, 0.7, 0.92)
+			draw_circle(c + b.p, 11, bc.darkened(0.3))
+			draw_circle(c + b.p - Vector2(1, 1), 10, bc)
+			draw_circle(c + b.p, 6.5, Color.WHITE)
+			say(c + b.p, str(b.n), 9, Color("20232b"), true, false)
+		draw_arc(c, 78, PI * 1.1, PI * 1.45, 16, Color(1, 1, 1, 0.8), 6.0, true)
+		var x := size.x * 0.68
+		draw_set_transform(Vector2(0, (size.y - 290.0) / 2.0))
+		say(Vector2(x, 54), "IN THE POT", 14, Color("e0c8ff"))
+		say(Vector2(x, 100), Ui.commas(int(g.get("pot", 0))), 50 + int(sin(t * 3.0) * 2.0), Color("ffd447"))
+		var left := int(g.get("draw", 0))
+		say(Vector2(x, 154), "Next draw in %d:%02d" % [left / 60, left % 60], 17)
+		var mine := int(g.get("mine", 0))
+		var all := int(g.get("tickets", 0))
+		say(Vector2(x, 192), "You have %d of %d tickets%s" % [mine, all, "  (%d%% chance)" % roundi(100.0 * mine / all) if mine > 0 and all > 0 else ""], 14, Color(1, 1, 1, 0.9), false)
+		for i in mini(mine, 12):
+			var q := Rect2(x - minf(mine, 12) * 12.0 + i * 24.0, 218 + (i % 2) * 4.0, 34, 50)
+			plate(q, ["fff3c4", 0.0, "f2d06a", 1.0], Color("a86f00"), 3)
+			draw_texture_rect(Ui.glyph("coin", 18), Rect2(q.position + Vector2(8, 16), Vector2(18, 18)), false)
+		draw_set_transform(Vector2.ZERO)
+
+
+class WheelStage extends Stage:
+	var turn := 0.0
+	var speed := 0.0
+	var state := 0
+	var clock := 0.0
+	var from := 0.0
+	var to := 0.0
+	var d := {}
+	var kick := 0.0
+
+	func set_up() -> void:
+		id = "spin"
+		word = "SPIN FOR FREE"
+
+	func prizes() -> Array:
+		return m.data.get("server", {}).get("spin", [50, 100, 200, 300, 500, 800, 1500, 5000])
+
+	func order() -> Array:
+		# Big prizes spread around the wheel instead of side by side.
+		return [7, 0, 4, 2, 6, 1, 5, 3]
+
+	func rules() -> Array:
+		return [["Once a day", "free"], ["Biggest prize", "%s" % Ui.commas(int(prizes().max()))]]
+
+	func ready_now() -> bool:
+		return bool(m.data.get("games", {}).get("spin", m.data.get("me", {}).get("spin", false)))
+
+	func busy() -> bool:
+		return state != 0 or not ready_now()
+
+	func label() -> String:
+		return word if state != 0 or ready_now() else "COME BACK TOMORROW"
+
+	func start(_bet: int, _pick: String) -> void:
+		state = 1
+		clock = 0.0
+
+	func play_out(r: Dictionary) -> void:
+		d = r
+
+	func cancel() -> void:
+		state = 0
+
+	func step(delta: float) -> void:
+		kick = maxf(kick - delta * 6.0, 0.0)
+		var before := floori(turn / TAU * 8.0)
+		if state == 0:
+			turn += delta * 0.12
+		elif state == 1:
+			clock += delta
+			turn += delta * minf(clock * 14.0, 11.0)
+			if not d.is_empty() and clock > 0.8:
+				state = 2
+				clock = 0.0
+				from = turn
+				var seg := order().find(int(d.i))
+				var want := -(seg + 0.5) / 8.0 * TAU + randf_range(-0.3, 0.3)
+				to = want + ceilf((turn + TAU * 4.0 - want) / TAU) * TAU
+		else:
+			clock += delta / 4.2
+			turn = lerpf(from, to, 1.0 - pow(1.0 - minf(clock, 1.0), 2.8))
+			if clock >= 1.06:
+				state = 0
+				var r := d
+				d = {}
+				m.data.get("me", {})["spin"] = false
+				if m.data.has("games"):
+					m.data.games["spin"] = false
+				home.finished(r)
+		if state != 0 and floori(turn / TAU * 8.0) != before:
+			kick = 1.0
+			m.sound("tick", 0.9)
+
+	func _draw() -> void:
+		felt(Color("0a54cc"), Color("062a6b"))
+		var c := Vector2(size.x / 2.0, size.y / 2.0 + 4)
+		var r := size.y / 2.0 - 24.0
+		draw_circle(c + Vector2(3, 6), r + 12, Color(0, 0, 0, 0.3))
+		draw_circle(c, r + 12, Color("c98a00"))
+		draw_circle(c, r + 8, Color("ffd447"))
+		var shades := ["e23a4c", "f7f3e6", "2f7df0", "f7f3e6", "35a344", "f7f3e6", "a040e6", "f7f3e6"]
+		var o := order()
+		for i in 8:
+			var a := turn - PI / 2.0 + i / 8.0 * TAU
+			var pts := PackedVector2Array([c])
+			for k in 11:
+				pts.append(c + Vector2.from_angle(a + k / 10.0 * TAU / 8.0) * r)
+			draw_colored_polygon(pts, Color("ffb020") if o[i] == 7 else Color(shades[i]))
+			var mid := a + TAU / 16.0
+			draw_set_transform(c + Vector2.from_angle(mid) * r * 0.68, mid)
+			say(Vector2.ZERO, Ui.commas(int(prizes()[o[i]])), 17, Color.WHITE if i % 2 == 0 and o[i] != 7 else Color("20232b"), true, i % 2 == 0 and o[i] != 7)
+			draw_set_transform(Vector2.ZERO)
+		for i in 16:
+			draw_circle(c + Vector2.from_angle(turn + i / 16.0 * TAU) * (r + 9), 3, Color.WHITE if (i + int(t * 5.0)) % 2 else Color("b87d00"))
+		draw_circle(c, 26, Color("c98a00"))
+		draw_texture_rect(Ui.glyph("coin", 46), Rect2(c - Vector2(23, 23), Vector2(46, 46)), false)
+		draw_set_transform(c - Vector2(0, r + 16), kick * -0.35)
+		draw_colored_polygon(PackedVector2Array([Vector2(-13, -8), Vector2(13, -8), Vector2(0, 24)]), Color("7d0f1e"))
+		draw_colored_polygon(PackedVector2Array([Vector2(-10, -8), Vector2(10, -8), Vector2(0, 19)]), Color("e8394b"))
+		draw_set_transform(Vector2.ZERO)
+
+
+const GAMES := [["flip", "Coinflip"], ["slots", "Slots"], ["dice", "Dice"], ["roulette", "Roulette"], ["plinko", "Plinko"], ["crash", "Crash"], ["race", "Horses"], ["ticket", "Lottery"], ["spin", "Daily spin"]]
+
+
+class GamesPage extends Page:
+	var stage: Stage = null
+	var sparkle: Sparkle = null
+	var pick := ""
+	var tabs := {}
+	var middle: VBoxContainer
+	var aside: VBoxContainer
+	var amount: LineEdit
+	var go_button: Button
+	var pick_buttons := {}
+	var recent: VBoxContainer
+	var pot_label: Label = null
+	var flying := 0             # results not shown yet
+
+	func build() -> void:
+		var strip := HBoxContainer.new()
+		strip.add_theme_constant_override("separation", 3)
+		for g in GAMES:
+			var b := Button.new()
+			b.text = g[1]
+			b.focus_mode = Control.FOCUS_NONE
+			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b.pressed.connect(func():
+				if flying > 0 or stage != null and stage.asking > 0:
+					return
+				m.sound("nav")
+				open(g[0]))
+			tabs[g[0]] = b
+			strip.add_child(b)
+		add_child(strip)
+		middle = VBoxContainer.new()
+		middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		middle.add_theme_constant_override("separation", 10)
+		aside = VBoxContainer.new()
+		aside.custom_minimum_size.x = 226
+		aside.add_theme_constant_override("separation", 10)
+		add_child(Ui.tall(Ui.row([middle, aside], 10)))
+		m.wj("games")
+		var last := str(m.pref("game", "slots"))
+		open("spin" if bool(m.data.get("me", {}).get("spin", false)) and not w.has_meta("spun") else last)
+		w.set_meta("spun", true)
+
+	func open(id: String) -> void:
+		if id != "spin":
+			m.set_pref("game", id)
+		for k in tabs:
+			var on: bool = k == id
+			var b: Button = tabs[k]
+			for s in ["normal", "hover", "pressed", "hover_pressed"]:
+				b.add_theme_stylebox_override(s, Ui.box(Ui.P["main"] if on else (Ui.P["btnhov"] if s == "hover" else Ui.P["btn"]), Ui.col("btnline"), [6, 6, 2, 2], 6, 6))
+			for c in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
+				b.add_theme_color_override(c, Color.WHITE if on else Ui.col("text"))
+			b.add_theme_font_override("font", Ui.font(on))
+		clear(middle)
+		clear(aside)
+		pick_buttons.clear()
+		pick = ""
+		flying = 0
+		m.hum(0.0)
+		m.hold_balance = false
+		stage = Ui.make_stage(id)
+		stage.m = m
+		stage.w = w
+		stage.home = self
+		w.game = stage
+		var shell := PanelContainer.new()
+		shell.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		shell.add_theme_stylebox_override("panel", Ui.box(Color("20232b"), Ui.col("sel"), 4, 3, 3))
+		shell.add_child(stage)
+		sparkle = Sparkle.new()
+		stage.add_child(sparkle)
+		middle.add_child(shell)
+		# Betting controls.
+		var bar := PanelContainer.new()
+		bar.add_theme_stylebox_override("panel", Ui.box(Ui.col("body"), Ui.col("line"), 4, 11, 9))
+		middle.add_child(bar)
+		var rows := VBoxContainer.new()
+		bar.add_child(rows)
+		if not stage.picks.is_empty():
+			var picker := HBoxContainer.new()
+			for p in stage.picks:
+				var b := button(p[1], set_pick.bind(p[0]))
+				b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				pick_buttons[p[0]] = b
+				picker.add_child(b)
+			rows.add_child(picker)
+			set_pick(stage.picks[0][0])
+		if id == "roulette":
+			set_pick("red")
+		go_button = button(stage.word, play, "go")
+		go_button.custom_minimum_size = Vector2(196, 40)
+		go_button.add_theme_font_size_override("font_size", 16)
+		if id == "spin":
+			rows.add_child(Ui.row([Ui.gap(), go_button, Ui.gap()]))
+		else:
+			amount = field("", 104, str(m.pref("bet", 100)) if id != "ticket" else "1")
+			amount.add_theme_font_size_override("font_size", 16)
+			amount.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			amount.text_submitted.connect(func(_x):
+				amount.release_focus()
+				play())
+			var bits: Array = [Ui.text("Tickets" if id == "ticket" else "Bet"), amount]
+			if id == "ticket":
+				for n in [1, 5, 10, 50]:
+					bits.append(button(str(n), set_bet.bind(n)))
+			else:
+				for n in [["1/2", func(): set_bet(bet() / 2)], ["x2", func(): set_bet(bet() * 2)], ["10", set_bet.bind(10)], ["100", set_bet.bind(100)], ["1k", set_bet.bind(1000)], ["Max", func(): set_bet(limit())]]:
+					bits.append(button(n[0], n[1]))
+			bits.append(Ui.gap())
+			bits.append(go_button)
+			rows.add_child(Ui.row(bits, 5))
+		# The side: prize, what it pays, recent results.
+		if id == "slots":
+			var j := Ui.panel("Jackpot", aside)
+			pot_label = Ui.text(Ui.commas(int(m.data.get("games", {}).get("jackpot", 0))), 30, "gold", true)
+			pot_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			j.add_child(pot_label)
+			j.add_child(Ui.para("Three sevens with a bet of 25 or more wins all of it."))
+		var pays := Ui.panel("What it pays", aside)
+		for r in stage.rules():
+			pays.add_child(Ui.row([Ui.wide(Ui.para(r[0], "text")), Ui.text(r[1], 13, "good", true)]))
+		var past := Ui.panel("Your last results", aside, true)
+		recent = VBoxContainer.new()
+		recent.add_theme_constant_override("separation", 3)
+		past.add_child(Ui.scroll(recent))
+		fill_recent()
+		w.usual = "Coins can only be earned by playing. They can't be bought, and they have no cash value."
+		w.hint("")
+		buttons()
+
+	func set_pick(p: String) -> void:
+		pick = p
+		for k in pick_buttons:
+			Ui.dress(pick_buttons[k], "main" if k == p else "")
+			if k != p:
+				for s in ["normal", "hover", "pressed"]:
+					pick_buttons[k].remove_theme_stylebox_override(s)
+				for c in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
+					pick_buttons[k].remove_theme_color_override(c)
+				pick_buttons[k].remove_theme_font_override("font")
+
+	func bet() -> int:
+		return int(amount.text) if is_instance_valid(amount) and amount.text.is_valid_int() else 0
+
+	func limit() -> int:
+		var s: Dictionary = m.data.get("server", {})
+		var cap := int(s.get("max_bet", 100000)) * (int(s.get("bet_mult", 1)) if int(m.data.get("me", {}).get("tier", 0)) > 0 else 1)
+		var have := int(m.data.get("coins", 0))
+		return mini(have, cap) if cap > 0 else have
+
+	func set_bet(n: int) -> void:
+		n = maxi(n, 1)
+		amount.text = str(n if stage.id == "ticket" else mini(n, maxi(limit(), 1)))
+		if stage.id != "ticket":
+			m.set_pref("bet", int(amount.text))
+
+	func play() -> void:
+		if stage is CrashStage and stage.can_cash():
+			m.wj("play cashout")
+			return
+		if stage.busy() or stage.asking > 0 and not stage.several:
+			return
+		if stage.id == "spin":
+			stage.asking += 1
+			stage.start(0, "")
+			flying += 1
+			m.hold_balance = true
+			m.wj("play spin")
+			buttons()
+			return
+		var n := bet()
+		if n < 1:
+			refused("Type how much to bet.")
+			return
+		if stage.id != "ticket":
+			if n > int(m.data.get("coins", 0)):
+				refused("You have %s coins." % Ui.commas(int(m.data.get("coins", 0))))
+				return
+			m.set_pref("bet", n)
+		stage.asking += 1
+		if not stage.id in ["crash", "race", "ticket"]:
+			flying += 1
+			m.hold_balance = true
+			m.balance -= n
+			m.data["coins"] = int(m.data.get("coins", 0)) - n
+			m.sound("coin", 0.8, 0.5)
+		stage.start(n, pick)
+		if not m.wj("play %s %d %s" % [stage.id, n, pick]):
+			stage.waited = 99.0
+		buttons()
+
+	func refused(why: String) -> void:
+		m.sound("error")
+		w.toast(why)
+		flying = maxi(flying - 1, 0)
+		if flying == 0:
+			m.hold_balance = false
+			m.wj("me")
+		buttons()
+
+	# The animation has finished, so the result can be shown.
+	func finished(d: Dictionary) -> void:
+		flying = maxi(flying - 1, 0)
+		m.data["coins"] = int(d.bal)
+		if flying == 0:
+			m.hold_balance = false
+			m.set_balance(int(d.bal))
+		var title: String = GAMES.filter(func(g): return g[0] == stage.id)[0][1]
+		if d.has("pot"):
+			if m.data.has("games"):
+				m.data.games["jackpot"] = d.pot
+			if is_instance_valid(pot_label):
+				pot_label.text = Ui.commas(int(d.pot))
+		if int(d.get("jackpot", 0)) > 0:
+			sparkle.glow = 3.0
+			sparkle.shower(120)
+			sparkle.say("JACKPOT!", Color("ffd447"), true)
+			m.sound("big")
+			note("JACKPOT", int(d.net) + int(d.jackpot))
+			return
+		show_result(title, int(d.net), int(d.get("bet", 0)))
+
+	func show_result(title: String, net: int, stake := 0) -> void:
+		if net > 0:
+			var great := stake > 0 and net >= stake * 5 or stake == 0 and net >= 800
+			sparkle.say("+" + Ui.commas(net), Color("ffe38a"), great)
+			sparkle.shower(80 if great else 24)
+			sparkle.glow = 2.0 if great else 0.5
+			m.sound("big" if great else "win")
+		elif net < 0:
+			m.sound("lose", 1.0, 0.6)
+			sparkle.say(Ui.commas(net), Color("ffb0b0"))
+		else:
+			sparkle.say("Bet returned", Color.WHITE)
+			m.sound("coin")
+		note(title, net)
+
+	func note(title: String, net: int) -> void:
+		m.history.push_front([title, net])
+		if m.history.size() > 40:
+			m.history.resize(40)
+		fill_recent()
+		buttons()
+
+	func fill_recent() -> void:
+		clear(recent)
+		if m.history.is_empty():
+			recent.add_child(Ui.para("Nothing yet."))
+			return
+		var sum := 0
+		for h in m.history:
+			sum += h[1]
+		recent.add_child(Ui.row([Ui.wide(Ui.text("This session", 13, null, true)), Ui.text(("+" if sum > 0 else "") + Ui.commas(sum), 13, "good" if sum >= 0 else "bad", true)]))
+		for h in m.history.slice(0, 30):
+			recent.add_child(Ui.row([Ui.wide(Ui.text(h[0])), Ui.text(("+" if h[1] > 0 else "") + Ui.commas(h[1]), 13, "good" if h[1] > 0 else ("bad" if h[1] < 0 else "muted"))]))
+
+	func buttons() -> void:
+		if stage == null or not is_instance_valid(go_button):
+			return
+		go_button.text = stage.label() if stage.has_method("label") else stage.word
+		go_button.disabled = stage.busy()
+
+	func crash_button(s: Stage) -> void:
+		go_button.text = s.label()
+		go_button.disabled = s.busy()
+
+	func _process(_d: float) -> void:
+		if stage != null and not stage.has_method("label") and is_instance_valid(go_button):
+			go_button.disabled = stage.busy() or stage.asking > 0 and not stage.several
+
+	func _unhandled_key_input(e: InputEvent) -> void:
+		if e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_SPACE and w.ask_box == null and not go_button.disabled:
+			go_button.pressed.emit()
+			get_viewport().set_input_as_handled()
+
+	func refresh(topic: String) -> void:
+		if topic == "games":
+			for k in ["crash", "race"]:
+				if m.data.games.has(k):
+					stage.news(k, m.data.games[k])
+			if is_instance_valid(pot_label):
+				pot_label.text = Ui.commas(int(m.data.games.jackpot))
+			buttons()
+
+
+# =============================================================================
+# Pages of the player menu
+# =============================================================================
+
+# A name drawn in its colour, animated ones included.
+class NameLabel extends Label:
+	var m
+	var spec := ""
+
+	static func make(mod, words: String, look: String, px := 13) -> NameLabel:
+		var l := NameLabel.new()
+		l.m = mod
+		l.spec = look
+		l.text = words
+		var s := LabelSettings.new()
+		s.font = Ui.font(true)
+		s.font_size = px
+		s.font_color = Ui.col("text")
+		l.label_settings = s
+		return l
+
+	func _process(_d: float) -> void:
+		if is_visible_in_tree() and spec != "" and m._has_spec(spec):
+			m._tint_label(self, spec)
+
+
+class Pages:
+	static func make(id: String) -> Page:
+		match id:
+			"games": return GamesPage.new()
+			"duel": return DuelPage.new()
+			"level": return LevelPage.new()
+			"colours": return ColoursPage.new()
+			"titles": return TitlesPage.new()
+			"top": return TopPage.new()
+			"people": return PeoplePage.new()
+			"info": return InfoPage.new()
+			"gear": return GearPage.new()
+			"dash": return DashPage.new()
+			"staff": return StaffPage.new()
+			"match": return MatchPage.new()
+			"log": return LogPage.new()
+			"fun": return FunPage.new()
+			"mega": return MegaPage.new()
+			"term": return ConsolePage.new()
+			"lobby": return LobbyPage.new()
+			"mine": return MinePage.new()
+		return HomePage.new()
+
+
+class HomePage extends Page:
+	func build() -> void:
+		clear(self)
+		var me: Dictionary = m.data.get("me", {})
+		if not m.on_wj():
+			away()
+			return
+		if me.is_empty():
+			var p := Ui.panel("Wee Johns", self)
+			p.add_child(Ui.para("This server's mod is too old for this menu. Names, titles and chat still work." if m.old_server else "Asking the server for your stats...", "text"))
+			return
+		var lvl := int(me.lvl)
+		var base: int = m._xp_total_for(lvl)
+		var span_xp: int = m._xp_total_for(lvl + 1) - base
+		var bar := ProgressBar.new()
+		bar.max_value = span_xp
+		bar.value = int(me.xp) - base
+		bar.show_percentage = false
+		bar.custom_minimum_size = Vector2(0, 14)
+		var who := NameLabel.make(m, str(me.name), m._color_for(Network.steam_id), 26)
+		who.label_settings.font_color = Color.WHITE
+		var title: String = m._title_for(Network.steam_id)
+		var top := Ui.row([who, Ui.text("[%s]" % title if title != "" else "", 15, Color(ACCENT)), Ui.gap(), Ui.text("Level %d" % lvl, 20, Color.WHITE, true)])
+		var bonus := roundi(float(m.data.get("server", {}).get("xp_bonus", 0.25)) * 100.0)
+		add_child(Ui.night(Ui.stack([top, bar, Ui.row([Ui.text("%s of %s XP to level %d" % [Ui.commas(int(me.xp) - base), Ui.commas(span_xp), lvl + 1], 12, Color("a3a9b7")), Ui.gap(), Ui.text("+%d%% XP for playing with the mod" % bonus, 12, Color("6fdc8c"))])], 8)))
+		var kd := float(me.kills) / maxf(float(me.deaths), 1.0)
+		add_child(Ui.row([Ui.tile("Coins", Ui.commas(int(me.coins)), "coin"), Ui.tile("Rank of %s" % Ui.commas(int(me.of)), "#%s" % Ui.commas(int(me.rank))), Ui.tile("Score", Ui.commas(int(me.score))), Ui.tile("Kills per death", "%.2f" % kd), Ui.tile("Wins", Ui.commas(int(me.wins))), Ui.tile("MVPs", Ui.commas(int(me.mvps))), Ui.tile("Played", Ui.span(int(me.playtime)))]))
+		var two := HBoxContainer.new()
+		two.add_theme_constant_override("separation", 10)
+		add_child(Ui.tall(two))
+		var left := Ui.wide(VBoxContainer.new())
+		var right := Ui.wide(VBoxContainer.new())
+		left.add_theme_constant_override("separation", 10)
+		right.add_theme_constant_override("separation", 10)
+		two.add_child(left)
+		two.add_child(right)
+		# Today
+		var today := Ui.panel("Today", left)
+		var dd: Dictionary = me.daily
+		var goal := ProgressBar.new()
+		goal.max_value = maxi(int(dd.need), 1)
+		goal.value = int(dd.need) if dd.done else int(dd.have)
+		goal.show_percentage = false
+		goal.custom_minimum_size.y = 13
+		today.add_child(Ui.row([Ui.wide(Ui.text("Bounty: " + str(dd.label), 13, null, true)), Ui.text("Paid" if dd.done else "%s coins" % Ui.commas(int(dd.pay)), 13, "good", true)]))
+		today.add_child(Ui.row([Ui.wide(goal), Ui.text("Done" if dd.done else "%d of %d" % [int(dd.have), int(dd.need)], 12, "muted")]))
+		today.add_child(HSeparator.new())
+		var free := bool(me.get("spin", false))
+		today.add_child(Ui.row([Ui.wide(Ui.text("Free daily spin", 13, null, true)), button("Spin the wheel" if free else "Used today", func(): play_page("spin"), "go" if free else "")]))
+		var fight := Ui.panel("Rivals", left, true)
+		fight.add_child(Ui.para(str(me.get("rivals", "No rivalries yet.")), "text"))
+		# Play
+		var play := Ui.panel("Play", right)
+		play.add_child(Ui.para("Bet coins you've earned while you wait for the next round."))
+		var g := HFlowContainer.new()
+		for x in GAMES:
+			if x[0] != "spin":
+				g.add_child(button(x[1], play_page.bind(x[0])))
+		play.add_child(g)
+		play.add_child(Ui.row([button("Challenge a player", func(): w.go("duel"), "main")]))
+		var act := Ui.panel("This server", right, true)
+		act.add_child(Ui.row([Ui.wide(Ui.para("Bored of this map?", "text")), button("Vote to change map", func(): m.run("!rtv"), "", "Once enough players ask, everyone votes on the next map.")]))
+		act.add_child(Ui.row([Ui.wide(Ui.para("Someone ruining it?", "text")), button("Report a player", func(): w.go("people"))]))
+		if str(m.data.get("server", {}).get("discord", "")).begins_with("https://discord.gg/"):
+			act.add_child(Ui.row([Ui.wide(Ui.para("Events, updates and appeals", "text")), button("Open Discord", func(): OS.shell_open(m.data.server.discord), "", "Opens the invite in your browser.")]))
+
+	func play_page(id: String) -> void:
+		if id != "spin":
+			m.set_pref("game", id)
+		w.set_meta("spun", id != "spin")
+		w.go("games")
+		if id == "spin":
+			w.body.open("spin")
+
+	func away() -> void:
+		var p := Ui.panel("Join Wee Johns", self)
+		p.add_child(Ui.text("A 24/7 server with levels, coins and custom rounds", 18, null, true))
+		p.add_child(Ui.para("On Wee Johns this menu also has your level and rewards, name colours and titles, nine games to play between rounds, challenges against other players, the leaderboard and one-click reports. Playing with this mod earns extra XP and a coin bonus.", "text"))
+		p.add_child(Ui.row([button("Find the server", func():
+			w.toast("Looking for the server...")
+			m._wj_quick_join(), "go", "Searches Steam and joins if it's up.") if Network.lobby_id == 0 else Ui.para("Leave this lobby first, then join from the main menu.")]))
+		var t := Ui.panel("Works everywhere", self)
+		for x in [["gear", "Menu settings", "Sound, theme and pop-ups."]]:
+			t.add_child(Ui.row([Ui.wide(Ui.stack([Ui.text(x[1], 13, null, true), Ui.para(x[2])], 0)), button("Open", func(): w.go(x[0]))]))
+		if m.hosting():
+			t.add_child(Ui.row([Ui.wide(Ui.stack([Ui.text("Lobby tools", 13, null, true), Ui.para("You're hosting. F7 opens tools for your lobby: move, launch or freeze players, slow motion and more.")], 0)), button("Open", func(): m.open_menu("host"))]))
+
+	func refresh(topic: String) -> void:
+		if topic in ["me", "server"]:
+			build()
+
+
+# Player against player.
+class DuelPage extends Page:
+	var kind := "flip"
+	var foe := ""
+	var foes: VBoxContainer
+	var kinds: VBoxContainer
+	var ring: Ring
+	var stake: LineEdit
+	var send_it: Button
+	var side: VBoxContainer
+	var throws: HBoxContainer
+
+	func build() -> void:
+		var two := HBoxContainer.new()
+		two.add_theme_constant_override("separation", 10)
+		add_child(Ui.tall(two))
+		var left := VBoxContainer.new()
+		left.custom_minimum_size.x = 300
+		left.add_theme_constant_override("separation", 10)
+		two.add_child(left)
+		var a := Ui.panel("1. Pick a player", left, true)
+		foes = VBoxContainer.new()
+		foes.add_theme_constant_override("separation", 2)
+		a.add_child(Ui.scroll(foes))
+		var b := Ui.panel("2. Pick a game", left)
+		kinds = VBoxContainer.new()
+		kinds.add_theme_constant_override("separation", 3)
+		b.add_child(kinds)
+		side = Ui.wide(VBoxContainer.new())
+		side.add_theme_constant_override("separation", 10)
+		two.add_child(side)
+		var shell := PanelContainer.new()
+		shell.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		shell.add_theme_stylebox_override("panel", Ui.box(Color("20232b"), Ui.col("sel"), 4, 3, 3))
+		ring = Ring.new()
+		ring.m = m
+		shell.add_child(ring)
+		side.add_child(shell)
+		throws = HBoxContainer.new()
+		throws.visible = false
+		for t in ["rock", "paper", "scissors"]:
+			var tb := button(t.capitalize(), func():
+				m.wj("duel throw " + t)
+				ring.chosen = t
+				throws.visible = false, "main", "", "")
+			tb.icon = Ui.glyph(t, 26)
+			tb.custom_minimum_size.y = 40
+			throws.add_child(Ui.wide(tb))
+		side.add_child(throws)
+		var c := Ui.panel("3. Set the stake", side)
+		stake = field("", 110, str(m.pref("stake", 100)))
+		stake.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		send_it = button("Send challenge", go_on, "go")
+		send_it.custom_minimum_size = Vector2(170, 36)
+		c.add_child(Ui.row([Ui.text("Coins each"), stake, button("50", func(): stake.text = "50"), button("250", func(): stake.text = "250"), button("1k", func(): stake.text = "1000"), Ui.gap(), send_it]))
+		c.add_child(Ui.para("You both put in the same. The winner takes it all, and the server takes nothing. Players without the mod can answer in chat."))
+		paint_kinds()
+		m.wj("players")
+		fill()
+
+	func go_on() -> void:
+		if foe == "":
+			m.sound("error")
+			w.toast("Pick a player first.")
+			return
+		if not stake.text.is_valid_int() or int(stake.text) < 1:
+			m.sound("error")
+			w.toast("Type how many coins.")
+			return
+		m.set_pref("stake", int(stake.text))
+		m.wj("duel new %s %s %s" % [kind, foe, stake.text])
+
+	func paint_kinds() -> void:
+		clear(kinds)
+		for k in DUELS:
+			var b := button(DUELS[k][0], func():
+				kind = k
+				paint_kinds(), "main" if k == kind else "")
+			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			kinds.add_child(b)
+		kinds.add_child(Ui.para(DUELS[kind][1]))
+
+	func fill() -> void:
+		clear(foes)
+		var list: Array = m.data.get("players", {}).get("list", []).filter(func(p): return p.id != str(Network.steam_id))
+		if list.is_empty():
+			foes.add_child(Ui.para("Nobody else is here yet."))
+		for p in list:
+			var b := button("%s   %s coins" % [str(p.n), Ui.commas(int(p.coins))], func():
+				foe = p.id
+				ring.foe = str(p.n)
+				ring.state = "ready"
+				fill(), "main" if p.id == foe else "")
+			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			b.clip_text = true
+			foes.add_child(b)
+
+	func refresh(topic: String) -> void:
+		if topic == "players":
+			fill()
+
+	# We accepted: get ready for the result.
+	func waiting(d: Dictionary) -> void:
+		ring.begin(str(d.kind), str(d["from"]), int(d.bet))
+
+	func news(topic: String, d: Dictionary) -> void:
+		match topic:
+			"duelmsg":
+				if str(d.get("t", "")) != "":
+					w.toast(str(d.t))
+				if str(d.op) == "new" and str(d.t).begins_with("Challenge sent"):
+					m.sound("nav")
+					ring.begin(kind, ring.foe, int(stake.text))
+					ring.state = "sent"
+				elif str(d.op) in ["declined", "yes", "new"] and str(d.t) != "":
+					ring.state = "ready"
+			"rps":
+				m.sound("balloon")
+				ring.begin("rps", str(d.opp), int(d.bet))
+				ring.state = "choose"
+				throws.visible = true
+			"duel":
+				throws.visible = false
+				if ring.foe != str(d.opp) or ring.kind != str(d.kind):
+					ring.begin(str(d.kind), str(d.opp), absi(int(d.net)))
+				m.hold_balance = true
+				ring.reveal(d, func():
+					m.data["coins"] = int(d.bal)
+					m.hold_balance = false
+					m.set_balance(int(d.bal))
+					m.history.push_front([DUELS[d.kind][0] + " v " + str(d.opp), int(d.net)]))
+
+
+# Two sides, a drum roll and a winner.
+class Ring extends Stage:
+	var kind := "flip"
+	var foe := ""
+	var bet := 0
+	var state := "idle"         # idle, ready, sent, choose, wait, roll, done
+	var clock := 0.0
+	var chosen := ""
+	var d := {}
+	var then := Callable()
+	var sparkle: Sparkle
+	var beat := 0
+
+	func set_up() -> void:
+		id = "ring"
+		sparkle = Sparkle.new()
+		add_child(sparkle)
+
+	func begin(what: String, who: String, coins: int) -> void:
+		kind = what
+		foe = who
+		bet = coins
+		state = "wait"
+		chosen = ""
+		d = {}
+
+	func reveal(r: Dictionary, after: Callable) -> void:
+		d = r
+		then = after
+		state = "roll"
+		clock = 0.0
+		beat = 0
+
+	func step(delta: float) -> void:
+		clock += delta
+		if state == "roll":
+			if int(clock * 14.0) != beat and clock < 1.7:
+				beat = int(clock * 14.0)
+				m.sound("tick", 0.8 + clock * 0.3, 0.5)
+			if clock > 1.9:
+				state = "done"
+				m.sound("thunk")
+				then.call()
+				var net := int(d.net)
+				if net > 0:
+					m.sound("big" if net >= 1000 else "win")
+					sparkle.shower(50)
+					sparkle.glow = 1.2
+					sparkle.say("+" + Ui.commas(net), Color("ffe38a"), true)
+				elif net < 0:
+					m.sound("lose")
+
+	func _process(delta: float) -> void:
+		t += delta
+		step(minf(delta, 0.2))
+		queue_redraw()
+
+	func face(at: Vector2, mine: bool) -> void:
+		var v = d.get("me" if mine else "them")
+		var rolling := state == "roll"
+		var won := state == "done" and (int(d.net) > 0) == mine and int(d.net) != 0
+		var r := Rect2(at - Vector2(62, 72), Vector2(124, 144))
+		plate(r.grow_individual(0, 0, 0, 5), Color(0, 0, 0, 0.3), Color.TRANSPARENT, 10)
+		plate(r, ["ffffff", 0.0, "e9ecf5", 1.0], Color("ffd447") if won else Color("8a93a8"), 10)
+		if won:
+			plate(r.grow(4), Color.TRANSPARENT, Color("ffd447"), 13)
+		var ink := Color("20232b")
+		match kind:
+			"rps":
+				var seen: String = str(v) if state == "done" else (["rock", "paper", "scissors"][int(t * 11.0) % 3] if rolling else (chosen if mine and chosen != "" else ""))
+				if seen != "":
+					draw_texture_rect(Ui.glyph(seen, 84), Rect2(at - Vector2(42, 42 + (absf(sin(clock * 9.0)) * 14.0 if rolling else 0.0)), Vector2(84, 84)), false)
+				else:
+					say(at, "?", 54, Color("8a93a8"), true, false)
+			"cards":
+				var n := int(v) if state == "done" else (randi() % 13 + 2 if rolling else 0)
+				var red := (n + (1 if mine else 0)) % 2 == 0
+				say(at, {0: "?", 11: "J", 12: "Q", 13: "K", 14: "A"}.get(n, str(n)), 60, Color("c8202f") if red and n > 0 else ink, true, false)
+			"dice":
+				var n2 := int(v) if state == "done" else (randi() % 100 + 1 if rolling else 0)
+				say(at, str(n2) if n2 > 0 else "?", 50, ink, true, false)
+			_:
+				var up := int(v) == 1 if state == "done" else int(t * 9.0 + (0 if mine else 1)) % 2 == 0
+				if state in ["roll", "done"]:
+					draw_set_transform(at, 0.0, Vector2(absf(cos(t * 14.0)) if rolling else 1.0, 1.0))
+					draw_circle(Vector2.ZERO, 44, Color("c98a00") if up else Color("8a93a8"))
+					draw_circle(Vector2(0, -2), 41, Color("ffd447") if up else Color("cfd5e1"))
+					draw_set_transform(Vector2.ZERO)
+					if state == "done":
+						say(at, "WIN" if up else "LOSE", 19, Color("6b4400") if up else Color("4a5265"), true, false)
+				else:
+					say(at, "?", 54, Color("8a93a8"), true, false)
+
+	func _draw() -> void:
+		felt(Color("1f4fb0"), Color("0b1f52"))
+		if state == "idle":
+			say(size / 2.0, "Pick a player to challenge", 20, Color(1, 1, 1, 0.85))
+			return
+		draw_colored_polygon(PackedVector2Array([Vector2(size.x * 0.53, 0), Vector2(size.x, 0), Vector2(size.x, size.y), Vector2(size.x * 0.47, size.y)]), Color(0.75, 0.1, 0.15, 0.5))
+		var y := size.y * 0.52
+		face(Vector2(size.x * 0.25, y), true)
+		face(Vector2(size.x * 0.75, y), false)
+		say(Vector2(size.x * 0.25, 40), "You", 20)
+		say(Vector2(size.x * 0.75, 40), foe.left(22), 20)
+		draw_circle(Vector2(size.x / 2.0, y), 35 + sin(t * 5.0) * 2.0, Color("ffd447"))
+		draw_circle(Vector2(size.x / 2.0, y), 30, Color("0b1f52"))
+		say(Vector2(size.x / 2.0, y), "VS", 24, Color("ffd447"))
+		var cap: String = {"ready": DUELS[kind][0], "sent": "Waiting for an answer...", "wait": "Get ready", "choose": "Choose your throw" if chosen == "" else "Waiting for the other throw...", "roll": "", "done": ""}.get(state, "")
+		if state == "done":
+			cap = "Draw. Nobody loses anything." if int(d.net) == 0 else ("You win!" if int(d.net) > 0 else "%s wins" % foe)
+		say(Vector2(size.x / 2.0, size.y - 26), cap, 18, Color("ffe38a"))
+		if bet > 0 and state in ["sent", "wait", "choose", "roll"]:
+			say(Vector2(size.x / 2.0, 70), "%s in the pot" % Ui.commas(bet * 2), 14)
+
+
+class LevelPage extends Page:
+	func build() -> void:
+		clear(self)
+		var me: Dictionary = m.data.get("me", {})
+		if me.is_empty():
+			Ui.panel("Level and rewards", self).add_child(Ui.para("Asking the server..."))
+			return
+		var lvl := int(me.lvl)
+		var base: int = m._xp_total_for(lvl)
+		var goal: int = m._xp_total_for(lvl + 1) - base
+		var p := Ui.panel("Level %d" % lvl, self)
+		var bar := ProgressBar.new()
+		bar.max_value = goal
+		bar.value = int(me.xp) - base
+		bar.show_percentage = false
+		bar.custom_minimum_size.y = 18
+		p.add_child(bar)
+		p.add_child(Ui.row([Ui.text("%s of %s XP" % [Ui.commas(int(me.xp) - base), Ui.commas(goal)]), Ui.gap(), Ui.text("%s more for level %d" % [Ui.commas(goal - int(me.xp) + base), lvl + 1], 13, "muted")]))
+		var track := HBoxContainer.new()
+		track.add_theme_constant_override("separation", 7)
+		var next_at := 0
+		var here := 0
+		for i in LEVEL_TRACK.size():
+			var need := int(LEVEL_TRACK[i][0])
+			var got := lvl >= need
+			var next := not got and next_at == 0
+			if next:
+				next_at = need
+			if got:
+				here = i
+			track.add_child(reward(need, str(LEVEL_TRACK[i][1]), got, next))
+		var lane := ScrollContainer.new()
+		lane.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		lane.custom_minimum_size.y = 146
+		lane.add_child(track)
+		lane.gui_input.connect(func(e):
+			if e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+				lane.scroll_horizontal += -130 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 130
+				lane.accept_event())
+		Ui.panel("Rewards. Scroll to see them all", self).add_child(lane)
+		(func(): lane.scroll_horizontal = maxi(here * 125 - 240, 0)).call_deferred()
+		var list := GridContainer.new()
+		list.columns = 3
+		var have: Array = me.get("ach", [])
+		var all: Array = m.data.get("server", {}).get("ach", [])
+		for a in all:
+			var done := have.has(a[0])
+			var now := int(me.get({"fatal_damage": "fatal", "level": "lvl"}.get(a[2], a[2]), 0))
+			var c := PanelContainer.new()
+			c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			c.add_theme_stylebox_override("panel", Ui.box(Ui.col("field"), Ui.col("good") if done else Ui.col("line"), 3, 9, 5))
+			var b := ProgressBar.new()
+			b.max_value = int(a[3])
+			b.value = int(a[3]) if done else mini(now, int(a[3]))
+			b.show_percentage = false
+			b.custom_minimum_size.y = 7
+			c.add_child(Ui.stack([Ui.row([Ui.wide(Ui.text(str(a[1]), 12, null, done)), Ui.text(str(a[4]), 11, "good" if done else "muted")]), b], 4))
+			list.add_child(c)
+		Ui.panel("Achievements: %d of %d. Each unlocks a title" % [have.size(), all.size()], self, true).add_child(Ui.scroll(list))
+
+	func reward(need: int, what: String, got: bool, next: bool) -> PanelContainer:
+		var p := PanelContainer.new()
+		p.custom_minimum_size = Vector2(118, 124)
+		p.add_theme_stylebox_override("panel", Ui.box(["fffdf0", 0.0, "ffe9a8", 1.0] if got and Ui.P == LIGHT else (["4a3d16", 0.0, "2f2811", 1.0] if got else Ui.col("field")), Color("d9a400") if got else (Ui.col("sel") if next else Ui.col("line")), 5, 8, 8))
+		var art: Control
+		if "coins" in what:
+			art = Ui.pic("coin", 38)
+		elif what.begins_with("Title"):
+			art = Ui.pic("titles", 34, Ui.col("gold") if got else Ui.col("fline"))
+		else:
+			art = NameLabel.make(m, "Name", spec_named(what), 20)
+		var hold := CenterContainer.new()
+		hold.custom_minimum_size.y = 44
+		hold.add_child(art)
+		if not got:
+			art.modulate.a = 0.55 if not next else 0.9
+		var l := Ui.text(what, 11)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.custom_minimum_size = Vector2(98, 30)
+		var head := Ui.text("Level %d" % need, 12, "gold" if got else ("sel" if next else "muted"), true)
+		head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		p.add_child(Ui.stack([head, hold, l], 3))
+		return p
+
+	func spec_named(what: String) -> String:
+		var first := what.split(" ")[0].to_lower()
+		for tier in COLOR_SHOP:
+			for c in tier[1]:
+				if c[0] == first:
+					return c[1]
+		return ""
+
+	func refresh(topic: String) -> void:
+		if topic == "server":
+			build()
+
+
+class ColoursPage extends Page:
+	var chosen := ["", ""]
+	var big: NameLabel
+	var about: Label
+	var act: Button
+	var cells := {}
+	var price := 0
+
+	func build() -> void:
+		big = NameLabel.make(m, Steam.getPersonaName(), m._color_for(Network.steam_id), 32)
+		big.label_settings.font_color = Color.WHITE
+		about = Ui.text("Pick a colour below to see it on your name.", 13, Color("a3a9b7"))
+		act = button("Buy", use, "go")
+		act.custom_minimum_size = Vector2(150, 36)
+		act.visible = false
+		var strip := Ui.row([Ui.wide(Ui.stack([big, about], 2)), act, button("Remove colour", func():
+			m.run("!color clear")
+			big.spec = ""
+			big.label_settings.font_color = Color.WHITE)])
+		add_child(Ui.night(strip, 84))
+		var all := VBoxContainer.new()
+		all.add_theme_constant_override("separation", 10)
+		var prices: Array = m.data.get("server", {}).get("prices", [])
+		var i := 0
+		for tier in COLOR_SHOP:
+			var cost := int(prices[i]) if i < prices.size() else 0
+			var p := Ui.panel("%s%s" % [tier[0], "   %s coins each" % Ui.commas(cost) if cost > 0 else ""], all)
+			var grid := GridContainer.new()
+			grid.columns = 7
+			grid.add_theme_constant_override("h_separation", 5)
+			grid.add_theme_constant_override("v_separation", 5)
+			for c in tier[1]:
+				grid.add_child(cell(c, cost))
+			p.add_child(grid)
+			i += 1
+		all.add_child(maker())
+		add_child(Ui.scroll(all))
+		add_child(Ui.row([slider("Animation speed", 0.25, 4.0, 0.05, m.my_color_speed, func(v): return "%.2fx" % v, func(v):
+			m.my_color_speed = v
+			big.spec = m._with_speed(m._base_spec(big.spec))
+			m.set_meta("speed_at", Time.get_ticks_msec()), "For animated colours."), button("Save speed", func(): m.run("!colorspeed %.2f" % m.my_color_speed))]))
+		mark()
+
+	func owned() -> Array:
+		return Array(str(m.data.get("me", {}).get("owned", "")).split(",", false))
+
+	func has_it(id: String) -> bool:
+		return owned().has(id) or int(m.data.get("me", {}).get("tier", 0)) >= 2
+
+	func cell(c: Array, cost: int) -> Button:
+		var b := Button.new()
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(0, 40)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.clip_contents = true
+		var l := NameLabel.make(m, str(c[0]).capitalize(), c[1], 14)
+		l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.add_child(l)
+		cells[c[0]] = [b, c[1]]
+		b.pressed.connect(func():
+			m.sound("nav")
+			chosen = c
+			price = cost
+			show_pick())
+		return b
+
+	func show_pick() -> void:
+		big.spec = m._with_speed(chosen[1])
+		act.visible = true
+		var mine := has_it(chosen[0])
+		var on: bool = m._base_spec(m._color_for(Network.steam_id)) == m._base_spec(chosen[1])
+		act.text = "Wearing it" if on else ("Wear it" if mine else "Buy for %s" % Ui.commas(price))
+		act.disabled = on or not mine and int(m.data.get("coins", 0)) < price
+		about.text = "%s. %s" % [str(chosen[0]).capitalize(), "Yours." if mine else ("You need %s more coins." % Ui.commas(price - int(m.data.get("coins", 0))) if int(m.data.get("coins", 0)) < price else "Yours to keep once bought.")]
+		mark()
+
+	func use() -> void:
+		if has_it(chosen[0]):
+			m.run("!color " + chosen[0])
+		else:
+			m.run("!buy " + chosen[0])
+			m.sound("coin")
+			var what: String = chosen[0]
+			get_tree().create_timer(1.7).timeout.connect(func(): m.send("!color " + what))
+		get_tree().create_timer(2.6).timeout.connect(func(): m.wj("me"))
+
+	func mark() -> void:
+		var wearing: String = m._base_spec(m._color_for(Network.steam_id))
+		for id in cells:
+			var b: Button = cells[id][0]
+			var on: bool = wearing != "" and m._base_spec(cells[id][1]) == wearing
+			var edge := Color("ffd447") if on else (Color("7ab0ff") if id == chosen[0] else (Color("6fdc8c") if has_it(id) else Color("4a5265")))
+			for s in ["normal", "hover", "pressed"]:
+				b.add_theme_stylebox_override(s, Ui.box(Color("2b2f3a") if s != "normal" or id == chosen[0] else Color("1c1f27"), edge, 4, 6, 4))
+			b.tooltip_text = "Wearing" if on else ("Yours" if has_it(id) else "")
+
+	func refresh(topic: String) -> void:
+		if topic == "me":
+			if chosen[0] != "":
+				show_pick()
+			else:
+				mark()
+
+	# VIP++ members can make their own.
+	func maker() -> Control:
+		var hold := VBoxContainer.new()
+		var tier := int(m.data.get("me", {}).get("tier", 0))
+		var open := tier >= 3 or bool(m.data.get("me", {}).get("admin", false))
+		var p := Ui.panel("Make your own%s" % ("" if open else "   for VIP++ members"), hold)
+		var kind := 0
+		var opts := {"kind": 0, "glow": false, "fast": false, "out": 0}
+		var a := picker(Color("ff8019"))
+		var b := picker(Color("3366ff"))
+		var c := picker(Color("33ff66"))
+		var line := picker(Color.BLACK)
+		var spec := func() -> String:
+			var s: String = [a.color.to_html(false), "rainbow", "cycle:%s,%s,%s" % [a.color.to_html(false), b.color.to_html(false), c.color.to_html(false)], "strobe:%s,%s,%s" % [a.color.to_html(false), b.color.to_html(false), c.color.to_html(false)]][opts.kind]
+			if opts.kind > 0 and opts.fast:
+				s += ":fast"
+			if opts.glow:
+				s = "glow " + s
+			if opts.out > 0:
+				s += "|o%d,%s" % [opts.out, line.color.to_html(false)]
+			return s
+		var show_it := func(_x = null):
+			b.visible = opts.kind >= 2
+			c.visible = opts.kind >= 2
+			a.visible = opts.kind != 1
+			big.spec = spec.call()
+		for x in [a, b, c, line]:
+			x.color_changed.connect(show_it)
+		var outline := field("0", 44)
+		outline.text = "0"
+		outline.text_changed.connect(func(v):
+			opts.out = clampi(int(v), 0, 12)
+			show_it.call())
+		p.add_child(Ui.row([choice(["One colour", "Rainbow", "Fade between", "Flash between"], kind, func(i):
+			opts.kind = i
+			show_it.call(), 130), a, b, c, check("Glow", false, func(v):
+			opts.glow = v
+			show_it.call()), check("Fast", false, func(v):
+			opts.fast = v
+			show_it.call()), Ui.text("Outline 0-12"), outline, line, Ui.gap(), button("Wear this", func(): m.run("!customcolor " + spec.call()), "go")]))
+		b.visible = false
+		c.visible = false
+		if not open:
+			block(p)
+		return hold
+
+	func picker(c: Color) -> ColorPickerButton:
+		var k := ColorPickerButton.new()
+		k.color = c
+		k.edit_alpha = false
+		k.custom_minimum_size = Vector2(52, 26)
+		k.focus_mode = Control.FOCUS_NONE
+		return k
+
+	static func block(node: Node) -> void:
+		for c in node.get_children():
+			if c is BaseButton:
+				c.disabled = true
+			elif c is LineEdit:
+				c.editable = false
+			block(c)
+
+
+class TitlesPage extends Page:
+	func build() -> void:
+		clear(self)
+		var me: Dictionary = m.data.get("me", {})
+		var now := str(me.get("title", ""))
+		var who := NameLabel.make(m, ("[%s] " % m._title_for(Network.steam_id) if m._title_for(Network.steam_id) != "" else "") + Steam.getPersonaName(), m._color_for(Network.steam_id), 26)
+		who.label_settings.font_color = Color.WHITE
+		add_child(Ui.night(Ui.row([Ui.wide(who), button("Remove title", func(): wear("clear"))]), 66))
+		var mine := Array(str(me.get("titles", "")).split(",", false))
+		var cost := int(m.data.get("server", {}).get("title_price", 2000))
+		var all := VBoxContainer.new()
+		all.add_theme_constant_override("separation", 10)
+		var shop := group("Shop   %s coins each" % Ui.commas(cost), all)
+		for id in ["rookie", "veteran", "legend", "boss", "clown", "ghost", "king", "sweat", "og", "menace"]:
+			shop.add_child(chip(id, TITLE_DISPLAY[id], mine.has(id), now, cost))
+		var vip := group("VIP members", all)
+		for id in ["vip", "elite", "patron", "icon"]:
+			vip.add_child(chip(id, id.to_upper(), mine.has(id), now, 0))
+		var won := group("From achievements", all)
+		var have: Array = me.get("ach", [])
+		for a in m.data.get("server", {}).get("ach", []):
+			if str(a[4]) != "":
+				var c := chip(a[0], str(a[4]), have.has(a[0]), now, 0)
+				c.tooltip_text = str(a[1])
+				won.add_child(c)
+		add_child(Ui.scroll(all))
+		var open := int(me.get("tier", 0)) >= 3 or bool(me.get("admin", false))
+		var words := field("Your own tag, up to 20 letters", 260)
+		words.max_length = 20
+		var strip := Ui.row([Ui.text("Custom tag (VIP++)"), words, button("Wear it", func(): m.run("!tag " + words.text.strip_edges()), "go"), button("Remove", func(): m.run("!tag clear"))])
+		add_child(strip)
+		if not open:
+			ColoursPage.block(strip)
+
+	func group(title: String, into: Control) -> HFlowContainer:
+		var f := HFlowContainer.new()
+		Ui.panel(title, into).add_child(f)
+		return f
+
+	func chip(id: String, label: String, mine: bool, now: String, cost: int) -> Button:
+		var on := now != "" and (now == label or now == id)
+		var b := button(label, func():
+			if mine:
+				wear(id)
+			elif cost > 0:
+				m.run("!buy " + id)
+				get_tree().create_timer(1.7).timeout.connect(func(): m.send("!title " + id))
+				get_tree().create_timer(2.6).timeout.connect(func(): m.wj("me"))
+			else:
+				w.toast("You haven't unlocked that one yet."), "main" if on else "")
+		b.custom_minimum_size = Vector2(112, 32)
+		if not mine:
+			b.icon = Ui.glyph("coin" if cost > 0 else "lock", 14, Ui.col("muted"))
+			if cost > 0 and int(m.data.get("coins", 0)) < cost or cost == 0:
+				b.modulate.a = 0.6
+		return b
+
+	func wear(id: String) -> void:
+		m.run("!title " + id)
+		get_tree().create_timer(1.8).timeout.connect(func(): m.wj("me"))
+
+	func refresh(topic: String) -> void:
+		if topic in ["me", "server"]:
+			build()
+
+
+class TopPage extends Page:
+	const KINDS := [["score", "Score"], ["kills", "Kills"], ["wins", "Wins"], ["mvps", "MVPs"], ["arrests", "Arrests"], ["headshots", "Headshots"], ["coins", "Coins"], ["karma", "Karma"], ["playtime", "Time played"], ["beers", "Beers"]]
+	var kind := "score"
+	var list: VBoxContainer
+	var strip: HFlowContainer
+	var mine: Label
+
+	func build() -> void:
+		strip = HFlowContainer.new()
+		add_child(strip)
+		mine = Ui.text("", 13, Color.WHITE, true)
+		var p := Ui.panel("Top 50", self, true, mine)
+		list = VBoxContainer.new()
+		list.add_theme_constant_override("separation", 2)
+		p.add_child(Ui.scroll(list))
+		pick(kind)
+
+	func pick(k: String) -> void:
+		kind = k
+		clear(strip)
+		for x in KINDS:
+			strip.add_child(button(x[1], pick.bind(x[0]), "main" if x[0] == k else ""))
+		clear(list)
+		list.add_child(Ui.para("Loading..."))
+		m.wj("top " + k)
+
+	func refresh(topic: String) -> void:
+		if topic != "top" or str(m.data.top.kind) != kind:
+			return
+		clear(list)
+		var d: Dictionary = m.data.top
+		mine.text = "You: #%d with %s" % [int(d.me), d.mine]
+		var n := 0
+		for r in d.rows:
+			n += 1
+			var me: bool = r[2] == str(Network.steam_id)
+			var line := PanelContainer.new()
+			line.add_theme_stylebox_override("panel", Ui.box(Color(Ui.col("sel"), 0.22) if me else (Ui.col("field") if n % 2 else Ui.col("hover")), Ui.col("sel") if me else Color.TRANSPARENT, 3, 9, 4 if n > 3 else 7))
+			var place := Ui.text(str(n), 13 if n > 3 else 18, null if n > 3 else Color(["d9a400", "8a93a8", "b0703a"][n - 1]), true)
+			place.custom_minimum_size.x = 34
+			line.add_child(Ui.row([place, Ui.wide(Ui.text(str(r[0]), 13 if n > 3 else 16, null, n <= 3 or me)), Ui.text("Level %d" % int(r[3]), 12, "muted"), Ui.text(str(r[1]), 13 if n > 3 else 16, null, true)]))
+			line.get_child(0).get_child(3).custom_minimum_size.x = 110
+			line.get_child(0).get_child(3).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			list.add_child(line)
+
+
+class PeoplePage extends Page:
+	var list: VBoxContainer
+	var ask_in := 0.0
+
+	func build() -> void:
+		var p := Ui.panel("Players here", self, true)
+		list = VBoxContainer.new()
+		list.add_theme_constant_override("separation", 3)
+		p.add_child(Ui.scroll(list))
+		var b := Ui.panel("Found a bug?", self)
+		var words := field("What went wrong, and what were you doing?")
+		b.add_child(Ui.row([words, button("Send", func():
+			if words.text.strip_edges().length() < 5:
+				w.toast("Write a few words about it first.")
+				return
+			m.capturing = 2.0
+			m.wj("report bug " + words.text.strip_edges())
+			words.text = "", "main")]))
+		fill()
+
+	func _process(d: float) -> void:
+		ask_in -= d
+		if ask_in <= 0.0:
+			ask_in = 12.0
+			m.wj("players")
+
+	func fill() -> void:
+		clear(list)
+		var all: Array = m.data.get("players", {}).get("list", [])
+		if all.is_empty():
+			list.add_child(Ui.para("Loading..."))
+		for p in all:
+			var me: bool = p.id == str(Network.steam_id)
+			var line := PanelContainer.new()
+			line.add_theme_stylebox_override("panel", Ui.box(Ui.col("field"), Ui.col("line"), 3, 9, 5))
+			var bits: Array = [NameLabel.make(m, str(p.n), "", 14), Ui.text("Level %d" % int(p.lvl), 12, "muted")]
+			if int(p.vip) > 0:
+				bits.append(Ui.text("VIP" + "+".repeat(int(p.vip) - 1), 12, "gold", true))
+			if p.admin:
+				bits.append(Ui.text("Admin", 12, "bad", true))
+			if p.mod:
+				bits.append(Ui.text("Has the mod", 12, "good"))
+			bits.append(Ui.gap())
+			if me:
+				bits.append(Ui.text("You", 12, "muted"))
+			else:
+				bits.append(button("Challenge", func():
+					w.go("duel")
+					w.body.foe = p.id
+					w.body.ring.foe = str(p.n)
+					w.body.ring.state = "ready"
+					w.body.fill()))
+				bits.append(button("Commend", func(): m.run("!commend " + p.id), "", "Thank a good player. It raises their karma."))
+				bits.append(button("Vote to kick", func(): w.ask("Start a vote to kick %s?" % p.n, Ui.para("Everyone here gets to vote.", "text"), "Start the vote", func(): m.run("!votekick " + p.id), "red")))
+				bits.append(button("Report", report.bind(p), "red"))
+			line.add_child(Ui.row(bits))
+			list.add_child(line)
+
+	func report(p: Dictionary) -> void:
+		var words := field("Anything that helps (optional)")
+		var why := choice(["Cheating", "Team killing", "Abusive chat or voice", "Griefing", "Something else"], 0, func(_i): pass)
+		w.ask("Report %s" % p.n, Ui.stack([why, words]), "Send report", func():
+			m.capturing = 2.0
+			m.wj("report %s %s%s" % [p.id, why.get_item_text(why.selected), ". " + words.text if words.text != "" else ""]), "red")
+
+	func refresh(topic: String) -> void:
+		if topic == "players":
+			fill()
+
+
+class InfoPage extends Page:
+	func build() -> void:
+		clear(self)
+		var s: Dictionary = m.data.get("server", {})
+		var p := Ui.panel("Rules", self)
+		var n := 0
+		for r in str(s.get("rules", "")).split("||", false):
+			n += 1
+			p.add_child(Ui.row([Ui.text("%d." % n, 13, "sel", true), Ui.para(str(r).strip_edges(), "text")]))
+		if n == 0:
+			p.add_child(Ui.para("No rules have been set."))
+		var v := Ui.panel("VIP", self)
+		var me: Dictionary = m.data.get("me", {})
+		if int(me.get("tier", 0)) > 0:
+			var left := (float(me.get("vip_until", 0)) - Time.get_unix_time_from_system()) / 86400.0
+			v.add_child(Ui.para("You're VIP%s%s. Thank you for supporting the server." % ["+".repeat(int(me.tier) - 1), " for another %d days" % ceili(left) if left > 0.0 and left < 4000.0 else ""], "text"))
+		else:
+			v.add_child(Ui.para("VIP: double XP, a gold tag, extra colours and titles, and a higher bet limit. VIP+: every colour in the shop. VIP++: your own colours and tags. Reaching level 10 earns a free month.", "text"))
+		v.add_child(Ui.row([button("How to get it", func(): m.run("!vip"))]))
+		var c := Ui.panel("Chat commands", self)
+		c.add_child(Ui.para("Everything here works from chat too: !stats, !shop, !slots, !report and the rest. Type !help for the list. Commands that need more ask you for it.", "text"))
+		var a := Ui.panel("About this mod", self)
+		a.add_child(Ui.para("Wee Johns Server Pack %s. It's free, it only changes what you see, and players without it aren't affected." % VERSION, "text"))
+		a.add_child(Ui.row([button("Check for a new version", func(): OS.shell_open(REPO + "/releases"), "", "Opens the download page in your browser.")]))
+
+	func refresh(topic: String) -> void:
+		if topic == "server":
+			build()
+
+
+class GearPage extends Page:
+	func build() -> void:
+		var s := Ui.panel("Sound", self)
+		s.add_child(slider("Volume", 0.0, 1.0, 0.05, float(m.pref("volume", 0.7)), func(v): return "%d%%" % roundi(v * 100), func(v):
+			m.set_pref("volume", v)
+			m.sound("coin")))
+		s.add_child(check("Mute menu and game sounds", bool(m.pref("mute", false)), func(v):
+			m.set_pref("mute", v)
+			w._mute_icon()))
+		var l := Ui.panel("Look", self)
+		l.add_child(Ui.row([button("XP theme", func(): theme_to(false), "main" if Ui.P == LIGHT else ""), button("Dark theme", func(): theme_to(true), "main" if Ui.P == DARK else "")]))
+		var c := Ui.panel("While playing", self)
+		c.add_child(check("Pop-ups for coins, XP and loadouts", bool(m.pref("popups", true)), func(v): m.set_pref("popups", v)))
+		c.add_child(check("Kill feed in the top corner", bool(m.pref("killfeed", true)), func(v): m.set_pref("killfeed", v), "Your own kills and deaths. Only on Wee Johns."))
+		c.add_child(check("Hide other players' ! commands", bool(m.pref("hide_commands", true)), func(v): m.set_pref("hide_commands", v), "Keeps chat for actual talking."))
+		var k := Ui.panel("Keys", self)
+		k.add_child(Ui.para("F6: this menu.   F7: admin tools, or lobby tools when you host.   Esc: close.   F9: close every menu and hide a stuck cursor.   Space: play again in the games.", "text"))
+
+	func theme_to(dark: bool) -> void:
+		m.set_pref("dark_mode", dark)
+		m.restyle.call_deferred()
+
+
+# =============================================================================
+# Tools for your own lobby
+# =============================================================================
+
+class Tools extends Node:
+	var m
+
+	# --- For whoever hosts: the same things the server's admin commands do ---
+
+	func body_of(id: int):
+		var h = Globals.get_human_by_id(id)
+		return h if h != null and h.alive else null
+
+	func act(kind: String, id: int) -> String:
+		if not Network.is_host:
+			return "Only the host can do that."
+		var who: String = Steam.getFriendPersonaName(id)
+		match kind:
+			"kick":
+				if id == Network.steam_id:
+					return "That's you."
+				Network.send(0, Network, "RPC_kick", [id])
+				return "Kicked %s." % who
+			"slowmo":
+				Network.send(0, Globals, "RPC_change_simulation_speed", [0.35])
+				get_tree().create_timer(5.0, true, false, true).timeout.connect(func(): Network.send(0, Globals, "RPC_change_simulation_speed", [1.0]))
+				return "Slow motion for 5 seconds."
+		var h = body_of(id)
+		if h == null:
+			return "%s isn't alive right now." % who
+		var at: Vector3 = h.midsection.global_position
+		match kind:
+			"slay":
+				Network.send(0, h, "RPC_kill")
+			"fling":
+				Network.send(0, h, "RPC_toggle_ragdoll", [true])
+				Network.send(id, h, "RPC_apply_velocity", [Vector3(randf_range(-6.0, 6.0), 14.0, randf_range(-6.0, 6.0))])
+				_get_up(h, 4.0)
+			"ragdoll":
+				Network.send(0, h, "RPC_toggle_ragdoll", [true])
+				_get_up(h, 5.0)
+			"freeze", "unfreeze":
+				Network.send(0, h, "RPC_toggle_frozen", [kind == "freeze"])
+			"disarm":
+				Network.send(id, h, "RPC_disarm")
+			"drunk":
+				Network.send(0, h, "RPC_shake_screen", [12.0, 0.25])
+				Network.send(0, h, "RPC_stun", [6.0])
+			"suit":
+				Network.send(0, h, "RPC_set_vip", [randi()])
+			"beer":
+				for i in 6:
+					Globals.spawn_object("beer", id, at + Vector3(randf_range(-0.7, 0.7), 1.2 + i * 0.25, randf_range(-0.7, 0.7)))
+			"ball":
+				Globals.spawn_object("district_basketball", id, at + Vector3(0, 1.4, 0))
+			"party":
+				for i in 5:
+					Globals.spawn_effect("paper_explosion", at + Vector3(randf_range(-1.5, 1.5), randf_range(0.0, 1.0), randf_range(-1.5, 1.5)), Vector3.UP)
+			"bring", "goto":
+				var mine = body_of(Network.steam_id)
+				if mine == null:
+					return "You need to be alive for that."
+				var mover = h if kind == "bring" else mine
+				var spot = mine if kind == "bring" else h
+				Network.send(0, mover, "RPC_teleport_to", [spot.midsection.global_position + spot.midsection.global_transform.basis.z * 1.2, spot.rotation_core.global_rotation])
+			_:
+				return ""
+		return "%s: %s." % [kind.capitalize(), who]
+
+	func _get_up(h, after: float) -> void:
+		get_tree().create_timer(after).timeout.connect(func():
+			if is_instance_valid(h) and h.alive:
+				Network.send(0, h, "RPC_toggle_ragdoll", [false]))
+
+
+# =============================================================================
+# Admin pages (F7)
+# =============================================================================
+
+const TRICKS := [
+	["fling", "Fling", "Throws them into the air."], ["ragdoll", "Knock over", "They fall down for 5 seconds."], ["freeze", "Freeze", "Stops them on the spot until you unfreeze them."], ["unfreeze", "Unfreeze", ""],
+	["drunk", "Make drunk", "Wobbly screen and a stun."], ["disarm", "Disarm", "Drops what they're holding."], ["suit", "VIP suit", "Dresses them as the VIP."], ["beer", "Rain beer", "Six beers from above."],
+	["ball", "Drop a ball", "A basketball to the head."], ["party", "Confetti", ""], ["bring", "Bring to me", "You need to be alive."], ["goto", "Go to them", "You need to be alive."]]
+
+
+class AdminPage extends Page:
+	var who := ""
+	var who_name := ""
+	var picker: VBoxContainer
+	var wait := 0.0
+
+	func people() -> Array:
+		if m.on_wj():
+			return m.data.get("admin", {}).get("list", [])
+		return m._lobby_players().map(func(p): return {"id": str(p[0]), "n": p[1], "alive": m.tools.body_of(p[0]) != null, "team": -1})
+
+	func list_into(into: Control) -> void:
+		picker = VBoxContainer.new()
+		picker.add_theme_constant_override("separation", 2)
+		into.add_child(Ui.scroll(picker))
+		fill()
+
+	func fill() -> void:
+		if not is_instance_valid(picker):
+			return
+		clear(picker)
+		var all := people()
+		if all.is_empty():
+			picker.add_child(Ui.para("Nobody is here."))
+		all.sort_custom(func(a, b): return int(a.team) < int(b.team) if a.team != b.team else str(a.n).naturalnocasecmp_to(str(b.n)) < 0)
+		for p in all:
+			var side: String = {1: "Zelenomash", 2: "SMOG", 0: "Watching"}.get(int(p.team), "")
+			var b := button("%s%s%s" % [p.n, "   " + side if side != "" else "", "" if p.alive or side == "" or side == "Watching" else ", dead"], func():
+				who = p.id
+				who_name = p.n
+				fill()
+				picked(), "main" if p.id == who else "")
+			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			b.clip_text = true
+			picker.add_child(b)
+
+	func picked() -> void:
+		pass
+
+	func _process(d: float) -> void:
+		wait -= d
+		if wait <= 0.0:
+			wait = 6.0
+			if m.on_wj():
+				m.wj("admin")
+			else:
+				fill()
+
+	func refresh(topic: String) -> void:
+		if topic == "admin":
+			fill()
+
+	func need() -> bool:
+		if who == "":
+			m.sound("error")
+			w.toast("Pick a player on the left first.")
+		return who != ""
+
+	func cmd(command: String) -> void:
+		if need():
+			m.run(command.replace("%", who))
+
+	func trick(kind: String) -> void:
+		if not need():
+			return
+		if m.on_wj():
+			m.run("!%s %s" % [kind, who])
+		else:
+			w.toast(m.tools.act(kind, int(who)) if who.is_valid_int() else ("Pick one player for that." if who == "random" else ""))
+
+
+class DashPage extends AdminPage:
+	var tiles: HBoxContainer
+	var state: Label
+	var auto: CheckBox
+	var plan: OptionButton
+
+	func build() -> void:
+		tiles = HBoxContainer.new()
+		add_child(tiles)
+		var a := Ui.panel("Autopilot", self)
+		state = Ui.para("Asking the server...", "text")
+		auto = check("Runs matches by itself", false, func(v): m.run("!autopilot " + ("on" if v else "off")))
+		plan = choice([], -1, func(i): m.run("!rotation " + str(plan.get_item_metadata(i))), 230)
+		a.add_child(Ui.row([auto, Ui.gap(), Ui.text("What gets played"), plan]))
+		a.add_child(state)
+		var b := Ui.panel("This match", self)
+		b.add_child(Ui.row([button("End the round", func(): w.ask("End this round?", Ui.para("Everyone goes back to the waiting room.", "text"), "End it", func(): m.run("!endround"), "red"), "red"), button("Start a map vote", func(): m.run("!forcevote")), button("Slow motion", func(): m.run("!slowmo 6")), button("Draw the lottery", func(): m.run("!lottery draw"))]))
+		var c := Ui.panel("Latest", self, true)
+		picker = VBoxContainer.new()
+		picker.add_theme_constant_override("separation", 1)
+		c.add_child(Ui.scroll(picker))
+		m.wj("log all")
+		fill()
+
+	func fill() -> void:
+		var d: Dictionary = m.data.get("admin", {})
+		if d.is_empty():
+			return
+		clear(tiles)
+		tiles.add_child(Ui.tile("Players", str(d.list.size())))
+		tiles.add_child(Ui.tile("Alive", str(d.list.filter(func(p): return p.alive).size())))
+		tiles.add_child(Ui.tile("Playing", "%s, %s" % [str(d.mode).capitalize(), d.map] if d.map != "" else "Between maps"))
+		tiles.add_child(Ui.tile("Jackpot", Ui.commas(int(d.jackpot)), "coin"))
+		tiles.add_child(Ui.tile("Server speed", "%d fps" % int(d.fps)))
+		state.text = str(d.status)
+		auto.set_pressed_no_signal(bool(d.auto))
+		var all := [["Keep the current mode", "locked"], ["Shuffle every mode", "random"]]
+		for x in d.modes:
+			all.append(["Only %s" % str(x).capitalize(), str(x).to_lower()])
+		for x in d.presets:
+			all.append(["Playlist: %s" % x, "preset " + str(x)])
+		if plan.item_count != all.size() and not plan.get_popup().visible:
+			plan.clear()
+			for x in all:
+				plan.add_item(x[0])
+				plan.set_item_metadata(plan.item_count - 1, x[1])
+		for i in plan.item_count:
+			if str(plan.get_item_metadata(i)).replace("preset ", "preset:") == str(d.rotation):
+				plan.select(i)
+
+	func refresh(topic: String) -> void:
+		if topic == "admin":
+			fill()
+		elif topic == "log":
+			clear(picker)
+			for e in m.data.log.list.slice(0, 40):
+				picker.add_child(LogPage.line(m, e))
+
+
+class StaffPage extends AdminPage:
+	var head: Label
+
+	func build() -> void:
+		var two := HBoxContainer.new()
+		two.add_theme_constant_override("separation", 10)
+		add_child(Ui.tall(two))
+		var left := VBoxContainer.new()
+		left.custom_minimum_size.x = 290
+		two.add_child(left)
+		list_into(Ui.panel("Players", left, true))
+		var right := VBoxContainer.new()
+		right.add_theme_constant_override("separation", 10)
+		two.add_child(Ui.scroll(right))
+		head = Ui.text("Pick a player", 18, null, true)
+		right.add_child(head)
+		var a := Ui.panel("Discipline", right)
+		var why := field("Reason (optional)")
+		var mins := field("", 60, "10")
+		var days := field("", 60, "7")
+		a.add_child(Ui.row([Ui.text("Reason"), why]))
+		a.add_child(Ui.row([button("Warn", func(): cmd("!warn % " + why.text)), button("Slay", func(): cmd("!slay %")), button("Time out for", func(): cmd("!timeout % " + mins.text + " " + why.text)), mins, Ui.text("min"), button("Undo", func(): cmd("!untimeout %")), Ui.gap()]))
+		a.add_child(Ui.row([button("Kick", func():
+			if need():
+				w.ask("Kick %s?" % who_name, Ui.para("They can rejoin.", "text"), "Kick", func(): cmd("!kick %"), "red"), "red"), button("Ban for", func():
+			if need():
+				w.ask("Ban %s for %s days?" % [who_name, days.text], Ui.para(why.text if why.text != "" else "No reason given.", "text"), "Ban", func(): cmd("!ban % " + days.text), "red"), "red"), days, Ui.text("days"), Ui.gap()]))
+		var t := Ui.panel("Team", right)
+		t.add_child(Ui.row([button("Move to Zelenomash", func(): cmd("!moveteam % 1")), button("Move to SMOG", func(): cmd("!moveteam % 2")), button("Bring to me", func(): trick("bring")), button("Go to them", func(): trick("goto"))]))
+		var g := Ui.panel("Give", right)
+		var coins := field("", 90, "500")
+		var look := field("Title or colour", 118)
+		var vip := field("", 60, "30")
+		var gift := choice(["Beer case", "Megaphone", "Medkit", "Stimulants", "Smoke grenade", "Frag grenade", "Molotov", "Shield bzt", "Rpg", "Kuvalda"], 0, func(_i): pass, 118)
+		g.add_child(Ui.row([coins, button("Add coins", func(): cmd("!addcoins % " + coins.text)), button("Set coins", func(): cmd("!setcoins % " + coins.text)), Ui.gap(), gift, button("Hand it over", func(): cmd("!gift % " + gift.get_item_text(gift.selected)))]))
+		g.add_child(Ui.row([look, button("Give title", func(): cmd("!givetitle % " + look.text)), button("Give colour", func(): cmd("!givecolor % " + look.text)), Ui.gap(), Ui.text("VIP for"), vip, Ui.text("days"), button("Give VIP", func(): cmd("!vipgrant % " + vip.text))]))
+
+	func picked() -> void:
+		head.text = who_name
+
+
+class MatchPage extends AdminPage:
+	var opts: VBoxContainer
+	var built := false
+	var maps: OptionButton
+	var modes: OptionButton
+
+	func build() -> void:
+		var a := Ui.panel("Play this now", self)
+		modes = choice([], -1, func(_i): pass, 200)
+		maps = choice([], -1, func(_i): pass, 200)
+		a.add_child(Ui.row([Ui.text("Mode"), modes, Ui.text("Map"), maps, button("Load it", func():
+			if modes.selected >= 0 and maps.selected >= 0:
+				m.run("!load %s|%s" % [maps.get_item_text(maps.selected), modes.get_item_text(modes.selected)]), "go")]))
+		a.add_child(Ui.para("Plays once. Autopilot then goes back to its own list."))
+		var t := Ui.panel("Round length", self)
+		var bits: Array = []
+		for x in [["Mode's own", 0], ["3 min", 180], ["5 min", 300], ["7 min", 420], ["10 min", 600], ["15 min", 900]]:
+			bits.append(button(x[0], func(): m.run("!roundtime %d" % x[1])))
+		t.add_child(Ui.row(bits))
+		opts = Ui.panel("Match options", self, true)
+		fill()
+
+	func fill() -> void:
+		var d: Dictionary = m.data.get("admin", {})
+		if d.is_empty() or built:
+			return
+		built = true
+		for x in d.modes:
+			modes.add_item(str(x))
+			if x == d.mode:
+				modes.select(modes.item_count - 1)
+		for x in d.maps:
+			maps.add_item(str(x))
+			if x == d.map:
+				maps.select(maps.item_count - 1)
+		clear(opts)
+		for o in d.opts:
+			var state := ["default", "on", "off"].find(str(o[1]))
+			opts.add_child(Ui.row([Ui.wide(Ui.text(str(o[0]))), choice(["Mode decides", "Always on", "Always off"], state, func(i): m.run("!option %s %s" % [o[0], ["clear", "on", "off"][i]]), 150)]))
+
+
+class LogPage extends Page:
+	var kind := "all"
+	var list: VBoxContainer
+	var strip: HFlowContainer
+	var find: LineEdit
+	var wait := 0.0
+
+	const KINDS := [["all", "Everything"], ["kill", "Kills"], ["tk", "Team kills"], ["chat", "Chat"], ["voice", "Voice"], ["join", "Joins"], ["buy", "Loadouts"], ["report", "Reports"], ["admin", "Admin"]]
+
+	static func line(m, e: Dictionary) -> Control:
+		var at := Time.get_time_string_from_unix_time(int(e.t) + int(Time.get_time_zone_from_system()["bias"]) * 60).left(5)
+		var clock := Ui.text(at, 12, "muted")
+		clock.custom_minimum_size.x = 42
+		var a := NameLabel.make(m, str(e.an), "", 13)
+		var bits: Array = [clock]
+		match str(e.k):
+			"kill", "tk":
+				if str(e.an) == "":
+					bits.append_array([NameLabel.make(m, str(e.bn), ""), Ui.text("died")])
+				else:
+					bits.append_array([a, Ui.text("team killed" if e.k == "tk" else "killed", 13, "bad" if e.k == "tk" else "text", e.k == "tk"), NameLabel.make(m, str(e.bn), ""), Ui.text(str(e.x), 12, "muted")])
+			_:
+				bits.append_array([a, Ui.wide(Ui.para((": " if e.k == "chat" else "") + str(e.x), "text" if e.k == "chat" else "muted"))])
+		return Ui.row(bits, 6)
+
+	func build() -> void:
+		strip = HFlowContainer.new()
+		add_child(strip)
+		find = field("Search for a player", 220)
+		find.text_submitted.connect(func(_t): ask_for(kind))
+		var p := Ui.panel("Newest first", self, true, find)
+		list = VBoxContainer.new()
+		list.add_theme_constant_override("separation", 1)
+		p.add_child(Ui.scroll(list))
+		w.usual = "Voice is only logged as who spoke and for how long. Nothing anyone says out loud is recorded."
+		ask_for("all")
+
+	func ask_for(k: String) -> void:
+		kind = k
+		clear(strip)
+		for x in KINDS:
+			strip.add_child(button(x[1], ask_for.bind(x[0]), "main" if x[0] == k else ""))
+		wait = 5.0
+		m.wj("log %s %s" % [k, find.text.strip_edges()])
+
+	func _process(d: float) -> void:
+		wait -= d
+		if wait <= 0.0:
+			wait = 5.0
+			m.wj("log %s %s" % [kind, find.text.strip_edges()])
+
+	func refresh(topic: String) -> void:
+		if topic != "log":
+			return
+		clear(list)
+		if m.data.log.list.is_empty():
+			list.add_child(Ui.para("Nothing logged yet."))
+		for e in m.data.log.list:
+			list.add_child(line(m, e))
+
+
+class FunPage extends AdminPage:
+	func build() -> void:
+		var two := HBoxContainer.new()
+		two.add_theme_constant_override("separation", 10)
+		add_child(Ui.tall(two))
+		var left := VBoxContainer.new()
+		left.custom_minimum_size.x = 290
+		two.add_child(left)
+		var p := Ui.panel("Who", left, true)
+		if m.on_wj():
+			p.add_child(Ui.row([Ui.wide(button("Everyone", func():
+				who = "all"
+				who_name = "Everyone"
+				fill())), Ui.wide(button("Someone at random", func():
+				who = "random"
+				who_name = "Someone"
+				fill()))]))
+		list_into(p)
+		var right := Ui.wide(VBoxContainer.new())
+		right.add_theme_constant_override("separation", 10)
+		two.add_child(right)
+		var g := GridContainer.new()
+		g.columns = 3
+		var t := Ui.panel("Do something silly", right)
+		for x in TRICKS:
+			var b := button(x[1], trick.bind(x[0]), "", x[2])
+			b.custom_minimum_size.y = 46
+			g.add_child(Ui.wide(b))
+		t.add_child(g)
+		var s := Ui.panel("Everyone feels this", right)
+		s.add_child(Ui.row([button("Slow motion", func():
+			if m.on_wj():
+				m.run("!slowmo 6")
+			else:
+				w.toast(m.tools.act("slowmo", 0)), "main"), button("End the round", func(): w.ask("End this round?", Ui.para("Everyone goes back to the waiting room.", "text"), "End it", func():
+			if m.on_wj():
+				m.run("!endround")
+			elif Globals.get_level() != null:
+				Globals.get_level().gamemode.return_to_lobby(), "red"), "red")]))
+		right.add_child(Ui.para("Players see these happen to them without any mod. Tricks only work on someone who is alive."))
+
+
+class MegaPage extends Page:
+	func build() -> void:
+		var p := Ui.panel("Banner across the top of the screen", self)
+		var words := field("Your message")
+		words.max_length = 160
+		var to := choice(["Everyone", "Zelenomash", "SMOG"], 0, func(_i): pass, 130)
+		var go := func():
+			var t := words.text.strip_edges()
+			if t == "":
+				return
+			if m.on_wj():
+				m.run("!announce %s %s" % [["all", "1", "2"][to.selected], t])
+			else:
+				var level = Globals.get_level()
+				if level == null or level.gamemode == null or level.gamemode.context_menu == null:
+					w.toast("Load a map first.")
+					return
+				level.gamemode.context_menu.add_announcement_to_queue(t.to_upper(), to.selected)
+				w.toast("Sent.")
+			words.text = ""
+		words.text_submitted.connect(func(_t): go.call())
+		p.add_child(Ui.row([to, words, button("Send", go, "go")]))
+		p.add_child(Ui.para("Everyone sees it, with or without the mod."))
+		var q := Ui.panel("Ready-made", self)
+		var f := HFlowContainer.new()
+		for t in ["Last round before the map changes", "Be nice, it's only a game", "No team killing please", "Admin is watching", "Back in five minutes"] + (["Type !mod for free coins and extra XP", "Type !discord to join the community"] if m.on_wj() else []):
+			f.add_child(button(t, func(): words.text = t))
+		q.add_child(f)
+
+
+class ConsolePage extends Page:
+	var out: RichTextLabel
+	var typed: LineEdit
+	var old: Array = []
+	var at := 0
+
+	func build() -> void:
+		var p := Ui.panel("Console", self, true)
+		out = RichTextLabel.new()
+		out.bbcode_enabled = true
+		out.scroll_following = true
+		out.selection_enabled = true
+		out.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		out.add_theme_stylebox_override("normal", Ui.box(Ui.col("field"), Ui.col("fline"), 2, 9, 7))
+		p.add_child(out)
+		typed = field("!command")
+		typed.text_submitted.connect(func(_t): go())
+		p.add_child(Ui.row([typed, button("Run", go, "main")]))
+		var f := HFlowContainer.new()
+		for t in ["!players", "!reports", "!bans", "!timeouts", "!vips", "!rotation", "!options", "!jackpot"]:
+			f.add_child(button(t, func(): m.run(t)))
+		p.add_child(f)
+		refresh("line")
+		typed.grab_focus.call_deferred()
+
+	func go() -> void:
+		var t := typed.text.strip_edges()
+		if t == "":
+			return
+		if not t.begins_with("!"):
+			t = "!" + t
+		old.append(t)
+		at = old.size()
+		typed.text = ""
+		m.run(t)
+		typed.grab_focus()
+
+	func _input(e: InputEvent) -> void:
+		if e is InputEventKey and e.pressed and typed != null and typed.has_focus() and e.keycode in [KEY_UP, KEY_DOWN] and not old.is_empty():
+			at = clampi(at + (-1 if e.keycode == KEY_UP else 1), 0, old.size())
+			typed.text = old[at] if at < old.size() else ""
+			typed.caret_column = typed.text.length()
+			get_viewport().set_input_as_handled()
+
+	func refresh(topic: String) -> void:
+		if topic != "line" or not is_instance_valid(out):
+			return
+		var t := PackedStringArray()
+		for l in w.lines:
+			t.append("[color=#%s]%s[/color]" % [Ui.col(l[1]).to_html(false), str(l[0]).replace("[", "[lb]")])
+		out.text = "\n".join(t) if not t.is_empty() else "[color=#%s]Type a command, or press one below. Up and down bring back earlier ones.[/color]" % Ui.col("muted").to_html(false)
+
+
+# --- Your own lobby ---
+
+class LobbyPage extends AdminPage:
+	func build() -> void:
+		var p := Ui.panel("Lobby tools", self)
+		p.add_child(Ui.text("You're hosting this lobby", 18, null, true))
+		p.add_child(Ui.para("These work in any lobby you host, with or without other mods, and nobody else needs anything installed. Only you can use them.", "text"))
+		p.add_child(Ui.row([button("Players", func(): w.go("mine"), "main"), button("Fun", func(): w.go("fun")), button("Announce", func(): w.go("mega"))]))
+		var q := Ui.panel("Good to know", self)
+		q.add_child(Ui.para("Kicking takes effect straight away and there is no ban list here: Wee Johns has the full version with levels, coins, reports, logs and a web panel."))
+		q.add_child(Ui.row([button("Play on Wee Johns", func(): w.toast("Leave this lobby, then press Join Wee Johns on the main menu."))]))
+
+
+class MinePage extends AdminPage:
+	func build() -> void:
+		var two := HBoxContainer.new()
+		two.add_theme_constant_override("separation", 10)
+		add_child(Ui.tall(two))
+		var left := VBoxContainer.new()
+		left.custom_minimum_size.x = 290
+		two.add_child(left)
+		list_into(Ui.panel("Players", left, true))
+		var right := Ui.wide(VBoxContainer.new())
+		two.add_child(right)
+		var a := Ui.panel("With this player", right)
+		var g := GridContainer.new()
+		g.columns = 3
+		for x in [["slay", "Slay", "They die on the spot."], ["bring", "Bring to me", ""], ["goto", "Go to them", ""], ["freeze", "Freeze", ""], ["unfreeze", "Unfreeze", ""], ["disarm", "Disarm", ""]]:
+			var b := button(x[1], trick.bind(x[0]), "", x[2])
+			b.custom_minimum_size.y = 40
+			g.add_child(Ui.wide(b))
+		a.add_child(g)
+		a.add_child(Ui.row([button("Kick", func():
+			if need():
+				w.ask("Kick %s?" % who_name, Ui.para("They can rejoin unless you change the lobby password.", "text"), "Kick", trick.bind("kick"), "red"), "red")]))

@@ -1,16 +1,20 @@
 # Wee John's Procedures Pack
 
-A client-side cosmetic / UI mod for **Standard Procedures**, used by the
-**[24/7] Wee John's Procedures** server. It adds name colours, titles, a levelling
-battle pass, an inventory, and a one-click "Join Wee Johns" button to the main menu,
-plus an **F6** control panel and **F7** admin window.
+A free client mod for **Standard Procedures**, made for the **[24/7] Wee John's Procedures**
+server, with tools for lobbies you host yourself.
 
-It is **purely client-side and cosmetic**. It makes no network requests and runs no
-external processes; its only file access is a small local settings file
-(`user://wjsp_prefs.cfg`) that remembers your dark-mode choice. The whole mod is a
-single readable GDScript file (`main.gd`) — nothing is compiled or hidden. The pack
-is optional: the server plays fine without it, you just won't see the cosmetics or
-the F6/F7 windows.
+**On Wee Johns:** +25% XP, 800 coins the first time you join with it and a free daily spin.
+Press **F6** for levels and rewards, name colours and titles, nine games to play between
+rounds, challenges against other players, the leaderboard and one-click reports.
+
+**In lobbies you host:** press **F7** to move, launch, freeze or kick players, and more.
+
+**F9** closes every menu and hides the cursor, if it ever gets stuck.
+
+It only changes what you see, and players without it aren't affected. It makes no network
+requests of its own and runs no other programs. Links open in your browser only when you
+press them. Settings are kept in `user://wjsp_prefs.cfg`. The whole mod is one readable
+GDScript file (`main.gd`).
 
 ---
 
@@ -58,6 +62,18 @@ Standard Procedures **`mods`** folder. ULM loads it automatically.
 
 > Don't combine methods — if you have ULM, use Method 3 only. Running the Method 1/2
 > loader *and* ULM for the same pack at once can double-load it.
+
+---
+
+## Wee Johns Tweaks (test version)
+
+A separate, optional mod that works on any server, with or without the pack above. Press
+**F8** for field of view, crosshair styles and performance settings. It also makes joining a
+team easier in big lobbies: clicking a name joins that team, and right-clicking it opens
+that player's options.
+
+It needs the ULM mod loader. Download **[`WeeJohnsTweaks.zip`](WeeJohnsTweaks.zip)** and drop
+it into your Standard Procedures **`mods`** folder. The source is in [`tweaks`](tweaks).
 
 ---
 
