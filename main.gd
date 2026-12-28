@@ -1,15 +1,13 @@
-extends Node
-# Wee Johns Server Pack: optional client mod for Wee Johns servers.
-#
-# F6 opens the menu: level, colours and titles, games, leaderboard, players and reports.
-# F7 opens the admin tools, for admins on Wee Johns or for whoever hosts a lobby.
-# Players without the mod aren't affected by any of it.
+# Wee Johns Server Pack for Standard Procedures
+# https://github.com/ohsafety/weejohns
 
-const VERSION := "2.6.0"
+extends Node
+
+const VERSION := "2.8.2"
 const ACCENT := "ffb347"
 const GOLD := "ffd700"
 const REFRESH := 1.0
-const RAINBOW_SPEED := 0.25   # full spectrum in 4 seconds
+const RAINBOW_SPEED := 0.25
 const CYCLE_SPEED := 0.6
 const REPO := "https://github.com/ohsafety/weejohns"
 
@@ -81,7 +79,7 @@ var _anim_lines: Array = []
 var badges: Array = []
 var hooked_vbox = null
 var since_refresh := 0.0
-var flagged_lobby := 0        # lobby that's been told this player has the mod
+var flagged_lobby := 0
 
 var _rx_rank := RegEx.new()
 var _rx_chat := RegEx.new()
@@ -92,14 +90,14 @@ var preview_title := ""
 var preview_until := 0.0
 var my_color_speed := 1.0
 
-var data := {}                # latest of each topic from the server: me, server, games...
-var hello_lobby := 0          # lobby the server has answered us in
+var data := {}
+var hello_lobby := 0
 var hello_wait := 0.0
 var hello_tries := 0
-var old_server := false       # on Wee Johns, but the server mod is too old for the menus
+var old_server := false
 var me_wait := 0.0
-var capturing := 0.0          # seconds left of catching replies for the console
-var balance := -1             # coins as shown; games hold it back until they've finished
+var capturing := 0.0
+var balance := -1
 var hold_balance := false
 
 var layer: CanvasLayer = null
@@ -115,20 +113,18 @@ var queue_text: Label = null
 var queue_age := 999.0
 var tools: Tools = null
 var host: Host = null
+var wild: Wild
 var updates: Updates = null
 var _players_audio: Array = []
 var _hum: AudioStreamPlayer = null
 var prefs := ConfigFile.new()
-var challenge := {}           # a challenge waiting for our answer
-var history: Array = []       # recent game results: [game, net]
-
+var challenge := {}
+var history: Array = []
 
 func _init() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 
-
 func _ready() -> void:
-	# Both the installer's loader and ULM may load this; the first one wins.
 	if Engine.has_meta("wjsp_loaded"):
 		queue_free()
 		return
@@ -145,6 +141,8 @@ func _ready() -> void:
 	host = Host.new()
 	host.m = self
 	add_child(host)
+	wild = Wild.new()
+	add_child(wild)
 	updates = Updates.new()
 	updates.key = "pack"
 	updates.folder = "WeeJohnsServerPack"
@@ -155,15 +153,12 @@ func _ready() -> void:
 	add_child(updates)
 	print("[WeeJohnsServerPack] v%s Ready" % VERSION)
 
-
 func pref(key: String, fallback):
 	return prefs.get_value("ui", key, fallback)
-
 
 func set_pref(key: String, value) -> void:
 	prefs.set_value("ui", key, value)
 	prefs.save("user://wjsp_prefs.cfg")
-
 
 func _input(event: InputEvent) -> void:
 	if not (event is InputEventKey and event.pressed and not event.echo):
@@ -175,7 +170,6 @@ func _input(event: InputEvent) -> void:
 			close_menu()
 		get_viewport().set_input_as_handled()
 
-
 func _unhandled_input(event: InputEvent) -> void:
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
@@ -186,7 +180,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			toggle_menu("admin" if on_wj() else "host")
 		elif on_wj():
 			popup("shield", "Admins only", "F6 is your menu.")
-
 
 func _process(delta: float) -> void:
 	if Globals.main == null:
@@ -205,8 +198,6 @@ func _process(delta: float) -> void:
 		if preview_until <= 0.0:
 			preview_color = ""
 			preview_title = ""
-	# Everything below only happens on a Wee Johns server. Anywhere else no command is sent,
-	# no name is coloured and no chat line is touched.
 	if not on_wj():
 		if hello_lobby != 0 or old_server or not data.is_empty():
 			hello_lobby = 0
@@ -229,7 +220,6 @@ func _process(delta: float) -> void:
 	since_refresh -= delta
 	if since_refresh <= 0.0:
 		since_refresh = REFRESH
-		# Tells the server we have the mod, so it doesn't suggest installing it.
 		if flagged_lobby != Network.lobby_id and Steam.has_method("setLobbyMemberData"):
 			Steam.setLobbyMemberData(Network.lobby_id, "wjsp", "1")
 			flagged_lobby = Network.lobby_id
@@ -239,26 +229,17 @@ func _process(delta: float) -> void:
 	_style_nametags()
 	_tick_anim_lines()
 
-
-# True on a Wee Johns server: its mod marks the lobby.
 func on_wj() -> bool:
 	return Network.lobby_id != 0 and Steam.getLobbyData(Network.lobby_id, "wjserver") == "1"
 
-
-# Hosting a lobby of your own, with somewhere for the tools to work.
 func hosting() -> bool:
 	return Network.lobby_id != 0 and Network.is_host and not on_wj()
-
 
 func am_admin() -> bool:
 	return bool(data.get("me", {}).get("admin", false)) or _role_for(Network.steam_id) == "Admin"
 
-
-# --- Talking to the server ---
-
 func _say_hello(delta: float) -> void:
 	if hello_lobby == Network.lobby_id:
-		# The server sends news as it happens; this only catches anything missed.
 		me_wait -= delta
 		if me_wait <= 0.0:
 			me_wait = 20.0 if win != null and win.visible else 90.0
@@ -269,13 +250,11 @@ func _say_hello(delta: float) -> void:
 		return
 	hello_wait = 4.0
 	if hello_tries >= 5:
-		old_server = true   # stop asking; an old server would show it as chat
+		old_server = true
 		return
 	if wj("hello 2 " + VERSION):
 		hello_tries += 1
 
-
-# Sends a command to the server only, so it never shows up as a chat message.
 func send(command: String) -> bool:
 	var me = Globals.get_player_by_id(Network.steam_id)
 	if me == null or me.comms_center == null or me.comms_center.current_comms_device == null:
@@ -283,12 +262,9 @@ func send(command: String) -> bool:
 	Network.send(1, me.comms_center.current_comms_device, "RPC_parse_text", [command], Network.CHANNEL.COMMUNICATION)
 	return true
 
-
 func wj(what: String) -> bool:
 	return send("!wj " + what)
 
-
-# An ordinary command whose replies are wanted: shown as a message, and in the console.
 func run(command: String) -> void:
 	capturing = 2.0
 	if win != null:
@@ -296,12 +272,10 @@ func run(command: String) -> void:
 	if not send(command):
 		reply("Couldn't send that. Try again in a moment.")
 
-
 func reply(line: String) -> void:
 	if win != null and win.visible:
 		win.console(line)
 		win.toast(line)
-
 
 func _on_data(topic: String, d: Dictionary) -> void:
 	match topic:
@@ -389,7 +363,6 @@ func _on_data(topic: String, d: Dictionary) -> void:
 	if win != null:
 		win.refresh(topic)
 
-
 func set_balance(n: int) -> void:
 	if not on_wj():
 		return
@@ -399,12 +372,9 @@ func set_balance(n: int) -> void:
 		if win != null:
 			win.show_balance()
 
-
-# --- Windows, pop-ups and sound ---
-
 func _build_layer() -> void:
 	layer = CanvasLayer.new()
-	layer.layer = 1060       # above the game's screen filter, which would muddy the colours
+	layer.layer = 1060
 	add_child(layer)
 	feed_box = VBoxContainer.new()
 	feed_box.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
@@ -437,17 +407,14 @@ func _build_layer() -> void:
 	pop.m = self
 	layer.add_child(pop)
 
-
 func menu_open() -> bool:
 	return win != null and win.visible and not win.get_meta("closing", false)
-
 
 func toggle_menu(mode: String) -> void:
 	if menu_open() and win.mode == mode:
 		close_menu()
 		return
 	open_menu(mode)
-
 
 func open_menu(mode: String, page := "") -> void:
 	if win == null or win.mode != mode:
@@ -463,7 +430,6 @@ func open_menu(mode: String, page := "") -> void:
 	sound("open")
 	me_wait = minf(me_wait, 0.5)
 
-
 func close_menu() -> void:
 	if not menu_open():
 		return
@@ -473,7 +439,6 @@ func close_menu() -> void:
 	set_balance(int(data.get("coins", balance)))
 	sound("close")
 	get_viewport().gui_release_focus()
-
 
 func restyle() -> void:
 	Ui.P = DARK if bool(pref("dark_mode", false)) else LIGHT
@@ -485,11 +450,9 @@ func restyle() -> void:
 		win = null
 		open_menu(mode, page)
 
-
 func popup(pic_id: String, head: String, body: String, stay := 5.0, tint := Color.TRANSPARENT) -> void:
 	if pop != null:
 		pop.show_one(pic_id, head, body, stay, tint)
-
 
 func sound(id: String, pitch := 1.0, loud := 1.0) -> void:
 	var level := float(pref("volume", 0.7)) * loud
@@ -511,8 +474,6 @@ func sound(id: String, pitch := 1.0, loud := 1.0) -> void:
 	player.volume_db = linear_to_db(level)
 	player.play()
 
-
-# The rising engine note in Crash. 0 stops it.
 func hum(pitch: float) -> void:
 	if pitch <= 0.0 or bool(pref("mute", false)):
 		if _hum != null:
@@ -527,20 +488,16 @@ func hum(pitch: float) -> void:
 	if not _hum.playing:
 		_hum.play()
 
-
 func _tip(message: String) -> void:
 	popup("info", "Wee Johns", message)
-
-
-# --- Chat ---
 
 func _on_chat_line(node: Node) -> void:
 	if not (node is Label) or node.has_meta("spc") or not on_wj():
 		return
 	var raw := str(node.text)
 	node.set_meta("spc", true)
-	# Data for the menus, never shown in chat.
-	if raw.begins_with("WJX|") or raw.begins_with("WJD|"):
+	var typed := _from_player(raw)
+	if not typed and (raw.begins_with("WJX|") or raw.begins_with("WJD|")):
 		node.visible = false
 		var bits := raw.split("|", true, 2)
 		if bits.size() == 3 and bits[0] == "WJX":
@@ -550,18 +507,17 @@ func _on_chat_line(node: Node) -> void:
 		elif bits.size() == 3 and bits[1] == "queue":
 			_handle_queue(bits[2])
 		return
-	# Commands other people type are broadcast like any message; hide them to keep chat clear.
 	var at := raw.find(" : ")
 	if at != -1 and raw.substr(at + 3).strip_edges().begins_with("!") and bool(pref("hide_commands", true)):
 		node.visible = false
 		return
-	var km := _rx_kill.search(raw)
+	var km: RegExMatch = null if typed else _rx_kill.search(raw)
 	if km:
 		if bool(pref("killfeed", true)):
 			_add_kill_feed(km.get_string(1), km.get_string(2), km.get_string(3))
 		node.visible = false
 		return
-	if capturing > 0.0 and at == -1:
+	if capturing > 0.0 and at == -1 and not typed:
 		reply(raw)
 		node.visible = win == null or not win.visible
 		return
@@ -580,6 +536,15 @@ func _on_chat_line(node: Node) -> void:
 	tw.tween_property(rt, "modulate:a", 0.0, 2.0).set_delay(5.0)
 	tw.tween_callback(rt.queue_free)
 
+func _from_player(raw: String) -> bool:
+	for id in Network.lobby_members + Network.lobby_verified_members:
+		if raw.begins_with("%s : " % Globals.get_displayname_by_id(id)) or raw.begins_with("%s : " % Steam.getFriendPersonaName(id)):
+			return true
+	return false
+
+func open_discord(link: String) -> void:
+	if RegEx.create_from_string("^https://(discord\\.gg|(www\\.)?discord\\.com)/[A-Za-z0-9/_-]+$").search(link) != null:
+		OS.shell_open(link)
 
 func _handle_queue(rest: String) -> void:
 	var d := {}
@@ -591,15 +556,8 @@ func _handle_queue(rest: String) -> void:
 	queue_box.visible = true
 	queue_text.text = "You're in! Pick a team." if str(d.get("in", "")) == "true" else "In line: %d ahead of you. VIPs skip it." % int(d.get("ahead", 0))
 
-
-# =============================================================================
-# Names, titles and chat
-# =============================================================================
-
-
 func _spec_parts(spec: String) -> Dictionary:
 	var s := spec
-	# Explicit outline token |o<size>,<hex> (VIP++ custom) overrides the tier default.
 	var o_size := -1
 	var o_color := Color.BLACK
 	var opos := s.find("|o")
@@ -615,7 +573,6 @@ func _spec_parts(spec: String) -> Dictionary:
 	if s.begins_with("glow "):
 		glow = true
 		s = s.substr(5)
-	# Player-chosen speed multiplier, carried as a trailing @<mult> token.
 	var mult := 1.0
 	var at := s.rfind("@")
 	if at != -1:
@@ -629,11 +586,9 @@ func _spec_parts(spec: String) -> Dictionary:
 		s = s.substr(0, s.length() - 5)
 	return {"glow": glow, "fast": fast, "speed": mult, "base": s, "o_size": o_size, "o_color": o_color}
 
-
 func _is_anim(spec: String) -> bool:
 	var b: String = str(_spec_parts(spec)["base"])
 	return b == "rainbow" or b.begins_with("cycle:") or b.begins_with("strobe:")
-
 
 func _has_spec(spec: String) -> bool:
 	if spec == "":
@@ -642,7 +597,6 @@ func _has_spec(spec: String) -> bool:
 		return true
 	return str(_spec_parts(spec)["base"]).is_valid_html_color()
 
-
 func _parse_list(csv: String) -> Array:
 	var out: Array = []
 	for part in csv.split(",", false):
@@ -650,7 +604,6 @@ func _parse_list(csv: String) -> Array:
 		if h.is_valid_html_color():
 			out.append(Color(h))
 	return out
-
 
 func _anim_color(spec: String) -> Color:
 	var p := _spec_parts(spec)
@@ -677,13 +630,10 @@ func _anim_color(spec: String) -> Color:
 		return Color(base)
 	return Color.WHITE
 
-
 func _siren_color() -> Color:
-	# Hard flip between red and blue every ~0.45s - a siren flashes, not fades.
 	if int(Time.get_ticks_msec() / 450) % 2 == 0:
 		return Color(0.95, 0.11, 0.11)
 	return Color(0.11, 0.33, 1.0)
-
 
 func _lobby_players() -> Array:
 	var out: Array = []
@@ -695,7 +645,6 @@ func _lobby_players() -> Array:
 		out.append([mid, Steam.getFriendPersonaName(mid)])
 	return out
 
-
 func _ref_names(refs) -> Array:
 	var out: Array = []
 	if refs == null:
@@ -705,9 +654,7 @@ func _ref_names(refs) -> Array:
 			out.append(str(r.name))
 	return out
 
-
 func _base_spec(s: String) -> String:
-	# Strip the @speed and |outline modifiers so it matches a shop base spec.
 	var out := s
 	var at := out.find("@")
 	if at != -1:
@@ -717,12 +664,10 @@ func _base_spec(s: String) -> String:
 		out = out.substr(0, pipe)
 	return out.strip_edges()
 
-
 func _with_speed(spec: String) -> String:
 	if my_color_speed != 1.0 and _is_anim(spec):
 		return spec + "@%.3f" % my_color_speed
 	return spec
-
 
 func _pull_cosmetics() -> void:
 	if Network.lobby_id == 0:
@@ -735,9 +680,7 @@ func _pull_cosmetics() -> void:
 	var parsed = JSON.parse_string(raw)
 	cosmetics = parsed if parsed is Dictionary else {}
 
-
 func _register_anim_line(rt, raw: String) -> void:
-	# Only chat lines ("Name : message") carry a sender colour worth animating.
 	var m := _rx_chat.search(raw)
 	if m == null:
 		return
@@ -749,7 +692,6 @@ func _register_anim_line(rt, raw: String) -> void:
 	rt.set_meta("st_raw", raw)
 	_anim_lines.append(rt)
 
-
 func _tick_anim_lines() -> void:
 	if _anim_lines.is_empty():
 		return
@@ -757,12 +699,9 @@ func _tick_anim_lines() -> void:
 	for rt in _anim_lines:
 		if not is_instance_valid(rt):
 			continue
-		# Re-run the same formatter; _anim_color() reads the live clock, so the
-		# name steps through its colours each frame until the line fades out.
 		rt.text = _prettify(str(rt.get_meta("st_raw", "")))
 		keep.append(rt)
 	_anim_lines = keep
-
 
 func _refresh_name_map() -> void:
 	name_to_id.clear()
@@ -773,42 +712,33 @@ func _refresh_name_map() -> void:
 		var mid: int = Steam.getLobbyMemberByIndex(lobby, i)
 		name_to_id[Steam.getFriendPersonaName(mid)] = mid
 
-
 func _entry_for(id: int) -> Dictionary:
 	var e = cosmetics.get(str(id), {})
 	return e if e is Dictionary else {}
 
-
 func _level_for(id: int) -> int:
 	return int(_entry_for(id).get("lvl", 0))
 
-
 func _xp_total_for(level: int) -> int:
-	# Mirror of the host curve: cumulative XP to reach a level.
 	if level <= 1:
 		return 0
 	return 50 * (level - 1) * level
-
 
 func _color_for(id: int) -> String:
 	if id == Network.steam_id and preview_color != "" and preview_until > 0.0:
 		return preview_color
 	return str(_entry_for(id).get("c", ""))
 
-
 func _title_for(id: int) -> String:
 	if id == Network.steam_id and preview_title != "" and preview_until > 0.0:
 		return preview_title
 	return str(_entry_for(id).get("t", ""))
 
-
 func _role_for(id: int) -> String:
 	return str(_entry_for(id).get("r", ""))
 
-
 func _vip_for(id: int) -> bool:
 	return int(_entry_for(id).get("v", 0)) == 1
-
 
 func _on_node_added(n: Node) -> void:
 	if n is PlayerBadge:
@@ -818,10 +748,6 @@ func _on_node_added(n: Node) -> void:
 	elif "scenario_list" in n and "kit_list" in n:
 		_wj_inject_vip_scenario.call_deferred(n)
 
-
-# The base game's VIP mode has no briefing scenario, so the server borrows one. We
-# add a proper VIP scenario to the local scenario list; the server points the bandit
-# briefing at "wjvip_bandit" so Zelenomash get fitting text instead of hostage lines.
 func _wj_inject_vip_scenario(gm) -> void:
 	if not is_instance_valid(gm) or not ("scenario_list" in gm):
 		return
@@ -840,11 +766,6 @@ func _wj_inject_vip_scenario(gm) -> void:
 	]
 	gm.scenario_list["wjvip_bandit"] = sc
 
-
-# --- Big-lobby spectator row (ported from UHM / MorePlayers) -------------------
-# The spectator "pick a player" badge row is a bare HBox that runs off-screen in
-# big lobbies. Wrap it in a full-width horizontal ScrollContainer (wheel scrolls
-# it) with edge arrows when there are badges off-screen.
 func _wj_wrap_spectator_row(nav) -> void:
 	if not on_wj():
 		return
@@ -934,7 +855,6 @@ func _wj_wrap_spectator_row(nav) -> void:
 	scroll.get_h_scroll_bar().changed.connect(update_arrows)
 	scroll.get_h_scroll_bar().value_changed.connect(func(_v: float) -> void: update_arrows.call())
 
-
 func _style_badges() -> void:
 	var live: Array = []
 	for b in badges:
@@ -956,7 +876,6 @@ func _style_badges() -> void:
 			b.displayname_label.remove_theme_color_override("font_color")
 	badges = live
 
-
 func _style_nametags() -> void:
 	for h in Globals.get_all_humans():
 		if not is_instance_valid(h):
@@ -973,7 +892,6 @@ func _style_nametags() -> void:
 		_tint_label(lbl, _color_for(id))
 		_update_subtitle(dl, lbl, id)
 
-
 func _tint_label(lbl, spec: String) -> void:
 	if _has_spec(spec):
 		var col := _anim_color(spec)
@@ -988,8 +906,6 @@ func _tint_label(lbl, spec: String) -> void:
 				lbl.set_meta("st_ls", true)
 			var ls = lbl.label_settings
 			ls.font_color = col
-			# Explicit custom outline (VIP++) wins; otherwise outline by tier:
-			# flat = none, animated = subtle, legendary/glow = pulsing glow.
 			var osz: int = int(p.get("o_size", -1))
 			if osz >= 0:
 				ls.outline_size = osz
@@ -1016,7 +932,6 @@ func _tint_label(lbl, spec: String) -> void:
 			lbl.label_settings.outline_size = int(lbl.get_meta("st_orig_outline", 0))
 			lbl.label_settings.outline_color = lbl.get_meta("st_orig_ocolor", Color.BLACK)
 		lbl.remove_theme_color_override("font_color")
-
 
 func _update_subtitle(dl, name_lbl, id: int) -> void:
 	var role := _role_for(id)
@@ -1045,11 +960,9 @@ func _update_subtitle(dl, name_lbl, id: int) -> void:
 		sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		info.add_child(sub)
 		dl.set_meta("st_sub", sub)
-	# Role takes priority over a bought title. Admin strobes like a siren.
-	# VIP shows a gold [VIP] tag, and sits alongside a title if they have one.
 	if role != "":
 		sub.text = ("[VIP] " + role) if vip else role
-		sub.label_settings.font_color = _siren_color()
+		sub.label_settings.font_color = _siren_color() if role == "Admin" else Color(str(_entry_for(id).get("rc", "c0c0c0")))
 	elif vip:
 		sub.text = ("[VIP] " + title) if title != "" else "[VIP]"
 		sub.label_settings.font_color = Color(GOLD)
@@ -1057,12 +970,10 @@ func _update_subtitle(dl, name_lbl, id: int) -> void:
 		sub.text = title
 		sub.label_settings.font_color = Color(ACCENT)
 	sub.visible = true
-	# Sit it just under the name row, centred.
 	var hbox = name_lbl.get_parent()
 	if hbox != null:
 		sub.size = Vector2(hbox.size.x, sub.size.y)
 		sub.position = Vector2(hbox.position.x, hbox.position.y + hbox.size.y - 4.0)
-
 
 func _hook_chat() -> void:
 	if is_instance_valid(hooked_vbox):
@@ -1075,7 +986,6 @@ func _hook_chat() -> void:
 		return
 	hooked_vbox = vbox
 	vbox.child_entered_tree.connect(_on_chat_line)
-
 
 func _add_kill_feed(attacker: String, victim: String, tally: String) -> void:
 	if not is_instance_valid(feed_box):
@@ -1094,7 +1004,6 @@ func _add_kill_feed(attacker: String, victim: String, tally: String) -> void:
 	tw.tween_property(rt, "modulate:a", 0.0, 1.2).set_delay(4.5)
 	tw.tween_callback(rt.queue_free)
 
-
 func _feed_name(n: String) -> String:
 	if n == "you":
 		return "[b]You[/b]"
@@ -1104,7 +1013,6 @@ func _feed_name(n: String) -> String:
 		if _has_spec(spec):
 			return "[color=#%s]%s[/color]" % [_anim_color(spec).to_html(false), _esc(n)]
 	return _esc(n)
-
 
 func _prettify(raw: String) -> String:
 	var m := _rx_rank.search(raw)
@@ -1119,7 +1027,6 @@ func _prettify(raw: String) -> String:
 		return "[b][color=#%s]%s[/color][/b]" % [ACCENT, _esc(raw)]
 	return _esc(raw)
 
-
 func _wrap_name(pname: String, with_title: bool) -> String:
 	var id: int = name_to_id.get(pname, 0)
 	var text := _esc(pname)
@@ -1132,21 +1039,14 @@ func _wrap_name(pname: String, with_title: bool) -> String:
 		var spec := _color_for(id)
 		if _has_spec(spec):
 			out = "[color=#%s]%s[/color]" % [_anim_color(spec).to_html(false), text]
-	# Level tag in chat only (with_title path), neutral colour, before the name.
 	if with_title and id != 0:
 		var lvl := _level_for(id)
 		if lvl > 0:
 			out = "[color=#8a8f98][%d][/color] %s" % [lvl, out]
 	return out
 
-
 func _esc(t: String) -> String:
 	return t.replace("[", "[lb]")
-
-
-# =============================================================================
-# Look and sound of the menus
-# =============================================================================
 
 const LIGHT := {
 	"desk": "c9d6ee", "body": "ece9d8", "field": "ffffff", "line": "c9c5b2", "fline": "7f9db9", "text": "1a1a1a", "muted": "5b5b50",
@@ -1168,8 +1068,6 @@ const DARK := {
 	"go": ["55a944", 0.0, "357f27", 1.0], "gohov": ["66bf54", 0.0, "3f9230", 1.0],
 	"red": ["c9503a", 0.0, "9c3222", 1.0], "redhov": ["dd614a", 0.0, "b03c2a", 1.0]}
 
-
-# A style box with a gradient, rounded corners, a border and an optional shadow.
 class Box extends StyleBox:
 	var fill: Texture2D = null
 	var tint := Color.WHITE
@@ -1196,9 +1094,6 @@ class Box extends StyleBox:
 			line.append(line[0])
 			RenderingServer.canvas_item_add_polyline(ci, line, PackedColorArray([edge]), 1.0, true)
 
-
-# --- Icons ---
-
 const ICONS := {
 	"home": "<path d='M3 11.5 12 4l9 7.5M5.5 10v10h13V10M10 20v-6h4v6'/>",
 	"games": "<rect x='3.5' y='3.5' width='17' height='17' rx='3'/><g fill='C' stroke='none'><circle cx='8.2' cy='8.2' r='1.7'/><circle cx='15.8' cy='15.8' r='1.7'/><circle cx='12' cy='12' r='1.7'/><circle cx='15.8' cy='8.2' r='1.7'/><circle cx='8.2' cy='15.8' r='1.7'/></g>",
@@ -1217,6 +1112,7 @@ const ICONS := {
 	"log": "<path d='M6 3.500h9l3.500 3.500v13.500H6zM9 9.500h6M9 13h6M9 16.500h4'/>",
 	"mega": "<path d='M4 10v4h3l9 4.500v-13L7 10zM19 9.500c1.500 1.500 1.500 3.500 0 5M7.500 14l1.500 5.500h2.500'/>",
 	"term": "<rect x='3' y='4.500' width='18' height='15' rx='1.500'/><path d='m7 9 3 3-3 3M12.500 15.500H17'/>",
+	"wild": "<path d='M6 11a6 6 0 0 1 12 0v4l-3 4H9l-3-4z'/><path d='M9.500 11.500v.5M14.500 11.500v.5M10 16h4M7 6 5 3M17 6l2-3'/>",
 	"fun": "<circle cx='12' cy='12' r='8.500'/><path d='M8 14c1 2 2.300 3 4 3s3-1 4-3M9 9v.5M15 9v.5'/>",
 	"sound": "<path d='M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11'/>",
 	"mute": "<path d='M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM16 9.500l5 5M21 9.500l-5 5'/>",
@@ -1227,7 +1123,6 @@ const ICONS := {
 	"dot": "<circle cx='12' cy='12' r='9' fill='C' stroke='none'/>",
 }
 
-# Pictures with their own colours.
 const PICS := {
 	"coin": "<circle cx='12' cy='12' r='10.500' fill='#c98a00'/><circle cx='12' cy='11.300' r='10' fill='#ffd447'/><circle cx='12' cy='11.300' r='7.400' fill='#f5b81a'/><path d='M7.300 8.500l1.800 6 2.900-4.600 2.900 4.600 1.800-6' fill='none' stroke='#fff3b0' stroke-width='1.900' stroke-linejoin='round' stroke-linecap='round'/>",
 	"7": "<path d='M4.500 4h15v4.200L13 21H7.600l6-12.500H8.300L7.800 11H4.500z' fill='#e2231a' stroke='#7a0c07' stroke-width='1' stroke-linejoin='round'/><path d='M6 5.500h12' stroke='#ff9a8f' stroke-width='1.200'/>",
@@ -1240,17 +1135,6 @@ const PICS := {
 	"paper": "<path d='M5.500 3h9l4.500 4.500V21h-13.500z' fill='#fbfbf4' stroke='#7c8794' stroke-width='1.200'/><path d='M14.500 3v4.500H19' fill='#d8dee6' stroke='#7c8794' stroke-width='1.200'/><path d='M8 11h8M8 14h8M8 17h5' stroke='#8fb0dd' stroke-width='1.200'/>",
 	"scissors": "<path d='M8.500 15.500 19 3.500M15.500 15.500 5 3.500' stroke='#8c96a5' stroke-width='2.400' stroke-linecap='round'/><circle cx='7' cy='18' r='3' fill='none' stroke='#d8482c' stroke-width='2.200'/><circle cx='17' cy='18' r='3' fill='none' stroke='#d8482c' stroke-width='2.200'/>",
 }
-
-
-# --- Theme ---
-
-
-# --- Small builders ---
-
-# --- Sounds ---
-# Every sound is worked out from a few tones when it's first needed, so there are no files.
-# A tone: [pitch, start, length, loudness, shape, pitch at the end]. Shapes: 0 smooth,
-# 1 soft bell, 2 hollow, 3 noise, 4 thud.
 
 const TONES := {
 	"click": [[1500, 0.0, 0.03, 0.22, 0, 900], [0, 0.0, 0.008, 0.12, 3, 0]],
@@ -1273,7 +1157,6 @@ const TONES := {
 	"hum": [[110, 0.0, 0.5, 0.16, 5, 110], [220, 0.0, 0.5, 0.07, 5, 220]],
 }
 
-
 class Ui:
 	static var P: Dictionary = LIGHT
 	static var _tex := {}
@@ -1285,7 +1168,6 @@ class Ui:
 	static func col(key: String) -> Color:
 		return Color(P[key])
 
-	# A texture with the named gradient, down or across.
 	static func grad(stops: Array, across := false) -> Texture2D:
 		var id := str(stops) + str(across)
 		if _tex.has(id):
@@ -1301,7 +1183,6 @@ class Ui:
 		_tex[id] = ImageTexture.create_from_image(img)
 		return _tex[id]
 
-	# Points of a rounded rectangle. radii: top left, top right, bottom right, bottom left.
 	static func round_rect(r: Rect2, radii: Array) -> PackedVector2Array:
 		var out := PackedVector2Array()
 		var corners := [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]
@@ -1358,7 +1239,6 @@ class Ui:
 		var t := Theme.new()
 		t.default_font = font()
 		t.default_font_size = 13
-		# The game's own theme outlines every word; these menus don't want that.
 		for kind in ["Label", "Button", "OptionButton", "CheckBox", "LineEdit", "TextEdit", "RichTextLabel", "ProgressBar", "PopupMenu", "TooltipLabel"]:
 			t.set_constant("outline_size", kind, 0)
 			t.set_color("font_shadow_color", kind, Color.TRANSPARENT)
@@ -1591,7 +1471,6 @@ class Ui:
 		_waves[id] = w
 		return w
 
-	# A titled panel like the ones in the web panel. Returns the body to put things in.
 	static func panel(title: String, into: Control, stretch := false, extra: Control = null) -> VBoxContainer:
 		var outer := VBoxContainer.new()
 		outer.add_theme_constant_override("separation", 0)
@@ -1639,7 +1518,6 @@ class Ui:
 			"spin": return WheelStage.new()
 		return CoinStage.new()
 
-	# The dark strip that names are previewed on, since that's how they look in the game.
 	static func night(inside: Control, tall_px := 0) -> PanelContainer:
 		var p := PanelContainer.new()
 		p.add_theme_stylebox_override("panel", box(["2b2f3a", 0.0, "14161c", 1.0], Color("4a5265"), 4, 14, 10))
@@ -1647,17 +1525,9 @@ class Ui:
 		p.add_child(inside)
 		return p
 
-
-# =============================================================================
-# The cursor, and one menu at a time
-# =============================================================================
-
-# Both Wee Johns mods use this. Their windows share a group, so each can see and close the
-# other's. The cursor is free only while one of them is open, and goes back to the game when
-# the last one closes.
 class Cursor extends Node:
 	const GROUP := "wj_menus"
-	var shut: Callable              # closes this mod's window
+	var shut: Callable
 	var _held := false
 	var _left := 0.0
 
@@ -1665,7 +1535,6 @@ class Cursor extends Node:
 		process_mode = Node.PROCESS_MODE_ALWAYS
 		process_physics_priority = -1000
 
-	# A respawn clears the game's flag. This puts it back before the game reads it.
 	func _physics_process(_d: float) -> void:
 		if _held and open_window() != null:
 			var p = player()
@@ -1688,7 +1557,6 @@ class Cursor extends Node:
 			return null
 		return level.gamemode.get_node_or_null("interface/buy_menu")
 
-	# Called as a window opens: everything else that's open closes.
 	func opening(window: Control) -> void:
 		window.add_to_group(GROUP)
 		window.set_meta("closing", false)
@@ -1714,12 +1582,11 @@ class Cursor extends Node:
 			return
 		var w = open_window()
 		if w != null and _held and (p.pause_menu.visible or p.buy_menu_active):
-			# One of the game's own menus opened on top, so ours makes way.
 			w.shut()
 			w = open_window()
 		if w != null:
 			_held = true
-			_left = 0.1       # so the Esc that closes it doesn't also open the pause menu
+			_left = 0.1
 			p.admin_menu_active = true
 		elif _held:
 			_left -= delta
@@ -1727,7 +1594,6 @@ class Cursor extends Node:
 				_held = false
 				p.admin_menu_active = false
 
-	# F9, for a cursor that won't go away: closes every menu and gives the mouse back.
 	func _input(e: InputEvent) -> void:
 		if e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_F9:
 			lock()
@@ -1751,13 +1617,6 @@ class Cursor extends Node:
 			p.avatar.free_mouse_override = false
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
-
-# =============================================================================
-# Dropdowns and colours
-# =============================================================================
-
-# Godot's own open as windows on layer 1024, which is underneath these menus. These open on
-# the same layer as the menu they belong to.
 class Pop extends Button:
 	var over: Control = null
 	var sheet: PanelContainer = null
@@ -1810,16 +1669,14 @@ class Pop extends Button:
 		if not is_visible_in_tree():
 			shut_pop()
 		else:
-			_place()      # the menu can be scrolled or dragged underneath
+			_place()
 
 	func _exit_tree() -> void:
 		shut_pop()
 
-
-# Used the way an OptionButton is.
 class Drop extends Pop:
 	signal item_selected(index: int)
-	var items: Array = []         # [text, metadata]
+	var items: Array = []
 	var selected := -1
 	var item_count: int:
 		get: return items.size()
@@ -1879,8 +1736,6 @@ class Drop extends Pop:
 		sc.add_child(list)
 		into.add_child(sc)
 
-
-# Used the way a ColorPickerButton is.
 class Swatch extends Pop:
 	signal color_changed(c: Color)
 	var color := Color.WHITE:
@@ -1903,7 +1758,6 @@ class Swatch extends Pop:
 		var p := ColorPicker.new()
 		p.picker_shape = ColorPicker.SHAPE_HSV_RECTANGLE
 		p.edit_alpha = edit_alpha
-		# These parts open windows of their own, which would be hidden.
 		p.sampler_visible = false
 		p.color_modes_visible = false
 		p.presets_visible = false
@@ -1914,27 +1768,19 @@ class Swatch extends Pop:
 			color_changed.emit(c))
 		into.add_child(p)
 
-
-# =============================================================================
-# Updates
-# =============================================================================
-
-# Looks once per launch whether there's a newer version on GitHub, and can swap it in. A
-# download is only used if it matches the fingerprint published with it, says it's the version
-# it should be, and compiles in this copy of the game. The new one starts with the next launch.
 class Updates extends Node:
 	signal changed
 	const RAW := "https://raw.githubusercontent.com/ohsafety/weejohns/main/"
 	const PAGE := "https://github.com/ohsafety/weejohns#install"
 	const GROUP := "wj_update_cards"
 	var base := RAW
-	var key := ""                 # its entry in version.json
-	var folder := ""              # what the mod's folder is called
+	var key := ""
+	var folder := ""
 	var title := ""
 	var version := ""
-	var get_opt: Callable         # of "updates" and "auto_update"
+	var get_opt: Callable
 	var set_opt: Callable
-	var state := "idle"           # idle, checking, current, available, working, done, failed
+	var state := "idle"
 	var latest := {}
 	var problem := ""
 	var later := false
@@ -1962,7 +1808,6 @@ class Updates extends Node:
 		_card()
 		changed.emit()
 
-	# Calls back with the bytes, or null.
 	func _fetch(path: String, most: int, back: Callable) -> void:
 		var http := HTTPRequest.new()
 		http.timeout = 30.0
@@ -1996,6 +1841,9 @@ class Updates extends Node:
 	func install() -> void:
 		if state in ["working", "done"] or latest.is_empty():
 			return
+		if RegEx.create_from_string("^([a-z]+/)?main\\.gd$").search(str(latest.get("file", ""))) == null:
+			_set_state("failed", "The update list doesn't look right, so nothing was downloaded.")
+			return
 		_set_state("working")
 		_fetch(str(latest.get("file", "")), 8388608, func(body):
 			if body == null:
@@ -2023,8 +1871,6 @@ class Updates extends Node:
 				print("[%s] Updated to %s, %d copies" % [folder, latest.version, done])
 				_set_state("done"))
 
-	# Every copy there is, as any of them could be the one that loads next time: next to the
-	# game (the installer), in the mods folder (ULM), or in a zip in there.
 	func _put(body: PackedByteArray) -> int:
 		var done := 0
 		for dir in [root.path_join(folder), root.path_join("mods").path_join(folder)]:
@@ -2042,7 +1888,6 @@ class Updates extends Node:
 					done += 1
 		return done
 
-	# mod.json with the new version. Whether it's switched on stays as it was.
 	func _about(now: String) -> PackedByteArray:
 		var d = JSON.parse_string(now) if now != "" else null
 		if not d is Dictionary:
@@ -2050,7 +1895,6 @@ class Updates extends Node:
 		d["version"] = str(latest.version)
 		return JSON.stringify(d).to_utf8_buffer()
 
-	# Written beside the old file first, so a crash halfway can't leave half a mod.
 	func _write(path: String, body: PackedByteArray) -> bool:
 		var f := FileAccess.open(path + ".new", FileAccess.WRITE)
 		if f == null:
@@ -2095,8 +1939,6 @@ class Updates extends Node:
 		DirAccess.remove_absolute(temp)
 		return not whole.is_empty() and _write(path, whole)
 
-	# --- On the main menu ---
-
 	func _process(_d: float) -> void:
 		if card == null:
 			return
@@ -2115,7 +1957,7 @@ class Updates extends Node:
 		if card != null:
 			card.get_parent().queue_free()
 			card = null
-		var silent := state == "failed" and latest.is_empty()       # just no internet
+		var silent := state == "failed" and latest.is_empty()
 		if later or silent or not state in ["available", "working", "done", "failed"]:
 			return
 		var layer := CanvasLayer.new()
@@ -2176,8 +2018,6 @@ class Updates extends Node:
 		b.pressed.connect(func(): what.call())
 		return b
 
-	# --- In the settings page ---
-
 	func rows(p: Page, into: Control) -> void:
 		var line := Ui.row([])
 		into.add_child(line)
@@ -2204,19 +2044,13 @@ class Updates extends Node:
 		into.add_child(p.check("Look for updates when the game starts", bool(get_opt.call("updates")), func(v): set_opt.call("updates", v), "Asks GitHub which version is the newest. Nothing about you is sent."))
 		into.add_child(p.check("Install them by itself", bool(get_opt.call("auto_update")), func(v): set_opt.call("auto_update", v), "Downloads and swaps in the new version. It starts the next time you open the game."))
 
-# =============================================================================
-# Join Wee Johns, on the main menu
-# =============================================================================
-
-# Finds the server through Steam's own lobby search, the same one as the game's Join page.
 class JoinButton extends Button:
-	# The account that always hosts it: steamcommunity.com/id/servermanwoweeeee
 	const HOST := "76561199046443969"
 	const LOOK_EVERY := 30.0
 	var m
-	var lobby := 0             # the server's lobby, when it's there
+	var lobby := 0
 	var full := false
-	var waiting := false       # join as soon as there's room
+	var waiting := false
 	var _asked := false
 	var _join_after := false
 	var _next := 0.0
@@ -2268,7 +2102,6 @@ class JoinButton extends Button:
 			_next = 0.0
 		_shown = here
 		_next -= delta
-		# Only while the main page is showing: a search also refreshes the game's Join page.
 		if _next <= 0.0 and here:
 			look()
 		if _asked:
@@ -2288,8 +2121,6 @@ class JoinButton extends Button:
 		Steam.addRequestLobbyListDistanceFilter(Steam.LOBBY_DISTANCE_FILTER_WORLDWIDE)
 		Steam.requestLobbyList()
 
-	# Servers before 1.82 don't say who hosts them, so those are let through. One that names
-	# someone else is not the server.
 	func is_ours(id: int) -> bool:
 		return Steam.getLobbyData(id, "wjserver") == "1" and Steam.getLobbyData(id, "wj_host") in ["", HOST]
 
@@ -2302,7 +2133,6 @@ class JoinButton extends Button:
 		if best != 0:
 			_found(best)
 		elif _asked:
-			# Steam leaves full lobbies out of a search, so ask about the last one we saw.
 			var last := int(m.pref("server_lobby", 0))
 			if last != 0:
 				_give_up = 4.0
@@ -2331,13 +2161,20 @@ class JoinButton extends Button:
 				_next = 6.0
 				say("Full, %d of %d. You'll join when there's room" % [on, most])
 			return
-		var mode := str(Steam.getLobbyData(id, "mode_name")).capitalize().replace("Vip", "VIP")
-		var map := str(Steam.getLobbyData(id, "level_name"))
+		var mode := _named(id, "mode_name", Globals.gamemode_references).capitalize().replace("Vip", "VIP")
+		var map := _named(id, "level_name", Globals.level_references)
 		say("%d of %d playing%s" % [on, most, "  ·  %s on %s" % [mode, map] if mode != "" and not "_" in map and map != "" else ""])
 		if waiting or _join_after:
 			waiting = false
 			_join_after = false
 			_join()
+
+	func _named(id: int, key: String, from: Array) -> String:
+		var v := str(Steam.getLobbyData(id, key))
+		if not v.is_valid_int():
+			return v
+		var i := int(v)
+		return str(from[i].name) if i > 0 and i < from.size() and from[i] != null else ""
 
 	func _missing() -> void:
 		lobby = 0
@@ -2351,7 +2188,7 @@ class JoinButton extends Button:
 
 	func _join() -> void:
 		say("Joining...")
-		_next = 5.0       # if it doesn't work out, the line goes back to normal
+		_next = 5.0
 		Network.join_lobby(lobby)
 
 	func go() -> void:
@@ -2368,14 +2205,8 @@ class JoinButton extends Button:
 			say("Looking for the server...")
 			look()
 
-
-# =============================================================================
-# The window: title bar, sidebar, pages, messages
-# =============================================================================
-
 const RARITY := [["Junk", "8a8f98"], ["Common", "8b97a8"], ["Uncommon", "35a344"], ["Rare", "2f7df0"], ["Epic", "a040e6"], ["Legendary", "f09a00"]]
 const DUELS := {"flip": ["Coinflip", "Fifty-fifty. Winner takes both stakes."], "dice": ["Dice duel", "Both roll 1 to 100. High roll wins."], "cards": ["High card", "One card each. The higher card wins."], "rps": ["Rock paper scissors", "Pick your throw. Draws cost nothing."]}
-
 
 class Page extends VBoxContainer:
 	var m
@@ -2384,8 +2215,6 @@ class Page extends VBoxContainer:
 	func build() -> void:
 		pass
 
-	# Called when the server sends something new. Return true if it was dealt with in
-	# place; otherwise the page is left as it is.
 	func refresh(_topic: String) -> void:
 		pass
 
@@ -2409,8 +2238,6 @@ class Page extends VBoxContainer:
 		b.mouse_exited.connect(func(): w.hint(""))
 		return b
 
-	# Text at the bottom of the window while the mouse is on something. A tooltip would open
-	# underneath the menu.
 	func hinted(c: Control, t: String) -> void:
 		if not c.has_meta("hint"):
 			c.mouse_entered.connect(func(): w.hint(str(c.get_meta("hint"))))
@@ -2451,7 +2278,6 @@ class Page extends VBoxContainer:
 		c.mouse_exited.connect(func(): w.hint(""))
 		return c
 
-	# A labelled slider. show turns the value into words.
 	func slider(label: String, from: float, to: float, step: float, value: float, show_it: Callable, changed: Callable, hint := "") -> HBoxContainer:
 		var s := HSlider.new()
 		s.min_value = from
@@ -2472,7 +2298,6 @@ class Page extends VBoxContainer:
 		s.mouse_exited.connect(func(): w.hint(""))
 		return Ui.row([name_label, Ui.wide(s), out])
 
-
 class NavButton extends Button:
 	var m
 	var on := false
@@ -2491,7 +2316,6 @@ class NavButton extends Button:
 	func icon_for(c: Color) -> Texture2D:
 		return Ui.glyph(get_meta("pic"), 17, c)
 
-
 class Win extends Control:
 	var m
 	var _fade: Tween = null
@@ -2508,8 +2332,8 @@ class Win extends Control:
 	var level_label: Label
 	var mute_button: Button
 	var ask_box: Control = null
-	var game: Stage = null       # the game on screen, if any
-	var lines: Array = []        # console: [text, colour]
+	var game: Stage = null
+	var lines: Array = []
 	var shown_coins := -1.0
 	var bubble: PanelContainer
 	var bubble_text: Label
@@ -2522,16 +2346,26 @@ class Win extends Control:
 		"colours": ["Name colours", "colours"], "titles": ["Titles", "titles"], "top": ["Leaderboard", "top"], "people": ["Players", "people"],
 		"info": ["Rules and info", "info"], "gear": ["Menu settings", "gear"],
 		"dash": ["Overview", "home"], "staff": ["Players", "people"], "match": ["Maps and modes", "map"], "log": ["Game log", "log"],
-		"fun": ["Fun", "fun"], "mega": ["Announce", "mega"], "term": ["Console", "term"],
+		"fun": ["Fun", "fun"], "roles": ["Roles", "shield"], "vips": ["VIP members", "level"], "looks": ["Titles and colours", "colours"], "wild": ["Monsters and guards", "wild"], "mega": ["Announce", "mega"], "term": ["Console", "term"],
 		"lobby": ["Your lobby", "home"], "mine": ["Players", "people"], "rounds": ["Maps and rounds", "map"], "run": ["Runs itself", "speed"],
 		"give": ["Give items", "level"], "bans": ["Bans", "shield"], "hlog": ["Game log", "log"]}
+
+	func allowed(all: Array) -> Array:
+		const NEEDS := {"match": "match", "roles": "roles", "vips": "vip", "looks": "looks", "log": "log", "fun": "fun", "wild": "fun", "mega": "announce"}
+		var me: Dictionary = m.data.get("me", {})
+		var out: Array = []
+		for g in all:
+			var pages: Array = g[1].filter(func(p): return not NEEDS.has(p) or (me.perms.has(NEEDS[p]) if me.has("perms") else not p in ["roles", "vips", "looks"]))
+			if not pages.is_empty():
+				out.append([g[0], pages])
+		return out
 
 	func groups() -> Array:
 		match mode:
 			"admin":
-				return [["Right now", ["dash", "staff", "match"]], ["Records", ["log"]], ["Tools", ["fun", "mega", "term"]]]
+				return allowed([["Right now", ["dash", "staff", "match"]], ["People", ["roles", "vips", "looks"]], ["Records", ["log"]], ["Tools", ["fun", "wild", "mega", "term"]]])
 			"host":
-				return [["Your lobby", ["lobby", "mine", "rounds", "run"]], ["Records", ["hlog", "bans"]], ["Tools", ["give", "fun", "mega"]], ["This PC", ["gear"]]]
+				return [["Your lobby", ["lobby", "mine", "rounds", "run"]], ["Records", ["hlog", "bans"]], ["Tools", ["give", "fun", "wild", "mega"]], ["This PC", ["gear"]]]
 		if m.on_wj():
 			return [["Start", ["home"]], ["Play", ["games", "duel"]], ["You", ["level", "colours", "titles"]], ["Server", ["top", "people", "info"]], ["This PC", ["gear"]]]
 		return [["Start", ["home"]], ["This PC", ["gear"]]]
@@ -2740,7 +2574,6 @@ class Win extends Control:
 			body = null
 		game = null
 
-	# The server changed or was left: go back to a page that still makes sense.
 	func reset() -> void:
 		build_side()
 		if visible:
@@ -2800,7 +2633,6 @@ class Win extends Control:
 		bubble_tween.tween_interval(clampf(line.length() * 0.06, 2.0, 6.0))
 		bubble_tween.tween_property(bubble, "modulate:a", 0.0, 0.4)
 
-	# A question over the page. inside is any control; done is called when OK is pressed.
 	func ask(title: String, inside: Control, ok: String, done: Callable, kind := "main", cancel := "Cancel", undone := Callable()) -> void:
 		end_ask()
 		ask_box = Control.new()
@@ -2866,8 +2698,6 @@ class Win extends Control:
 		body.news(topic, d)
 		return true
 
-
-# Pop-ups in the corner, like the speech bubbles from the notification area.
 class Popups extends VBoxContainer:
 	var m
 
@@ -2880,8 +2710,6 @@ class Popups extends VBoxContainer:
 		alignment = BoxContainer.ALIGNMENT_END
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-	# Bottom right in play. Bottom left while the menu is open, so its buttons stay clear.
-	# Top right on the results screen, the one corner the scores and newspaper leave free.
 	func _process(_d: float) -> void:
 		var at := Rect2(-336, -400, 320, 280)
 		var results := on_results()
@@ -2936,21 +2764,14 @@ class Popups extends VBoxContainer:
 		tw.tween_property(p, "modulate:a", 0.0, 0.5)
 		tw.tween_callback(p.queue_free)
 
-# =============================================================================
-# Who's speaking
-# =============================================================================
-
-# Lists the voices you can hear right now, on any server. Someone too far away to hear isn't
-# listed, so it never gives away more than your ears do. Each voice has its own stream in the
-# game; one whose buffer is moving is one that's talking.
 class Voices extends VBoxContainer:
 	const SHOW := 5
 	const HOLD := 0.45
 	var m
-	var total := {}               # player -> seconds heard in this lobby
-	var _now := {}                # player -> {"from", "last", "how"}
-	var _seen := {}               # stream -> room in its buffer last time
-	var _most := {}               # stream -> room when it is empty
+	var total := {}
+	var _now := {}
+	var _seen := {}
+	var _most := {}
 	var _rows := {}
 	var _wait := 0.0
 	var _lobby := 0
@@ -2967,7 +2788,6 @@ class Voices extends VBoxContainer:
 	func muted(id: int) -> bool:
 		return is_zero_approx(float(SaveSystem.settings_user_volumes.get(id, 1.0)))
 
-	# The same volume setting as the game's own slider.
 	func mute(id: int, on: bool) -> void:
 		SaveSystem.settings_user_volumes[id] = 0.0 if on else 1.0
 		SaveSystem.save_settings()
@@ -2978,7 +2798,6 @@ class Voices extends VBoxContainer:
 			total.clear()
 			_now.clear()
 			_most.clear()
-		# Every frame, as a short word can come and go between slower checks.
 		if Network.lobby_id != 0:
 			_listen()
 		_wait -= delta
@@ -3002,7 +2821,6 @@ class Voices extends VBoxContainer:
 					_heard(p.id, d[1])
 		var radio = main.radio_comms_device
 		for h in Globals.get_all_humans():
-			# Teammates on the radio come out of your own set, or out of one close by.
 			if _moving(radio, h.radio_audio_player, fresh) and radio.transmitting_human_id != 0 and _near(h.radio_audio_player, ear):
 				_heard(radio.transmitting_human_id, "Radio")
 			if _moving(radio, h.radio_speech_audio_player, fresh) and _near(h.radio_speech_audio_player, ear):
@@ -3068,17 +2886,12 @@ class Voices extends VBoxContainer:
 		p.set_meta("note", note)
 		return p
 
-
-# =============================================================================
-# On the map: pings, the VIP's helmet, and the ready button
-# =============================================================================
-
 class Field extends Control:
 	const LIFE := 7.0
 	const HELMET := "res://human/cosmetic_layers/police/accessories/p_stsh_REF.tres"
 	var m
-	var pings := {}               # player -> {"at", "k", "t", "name"}
-	var waiting_key := false      # the options page is listening for a new key
+	var pings := {}
+	var waiting_key := false
 	var on_key: Callable
 	var ready_box: PanelContainer = null
 	var ready_note: Label = null
@@ -3137,7 +2950,6 @@ class Field extends Control:
 		elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_XBUTTON1:
 			ping()
 
-	# While the options page waits for a key, it gets the next one pressed.
 	func _input(e: InputEvent) -> void:
 		if not waiting_key or not (e is InputEventKey and e.pressed):
 			return
@@ -3147,8 +2959,6 @@ class Field extends Control:
 			m.set_pref("ping_key", e.keycode)
 		if on_key.is_valid():
 			on_key.call()
-
-	# --- Pings ---
 
 	func ping() -> void:
 		if not m.on_wj() or not bool(m.pref("pings", true)) or m.menu_open():
@@ -3165,8 +2975,6 @@ class Field extends Control:
 		if at != Vector3.INF:
 			m.wj("ping %.2f %.2f %.2f %d" % [at.x, at.y, at.z, 1 if danger else 0])
 
-	# Where you're looking: the wall or floor, never a person or something being carried, so a
-	# ping can't be used to find out whether somebody is there.
 	func _aim(me) -> Vector3:
 		var cam := get_viewport().get_camera_3d()
 		if cam == null:
@@ -3213,7 +3021,6 @@ class Field extends Control:
 			if off:
 				at = room - at
 			if off or not area.has_point(at):
-				# Off screen: sit on the edge, pointing the way.
 				var way := (at - room / 2.0).normalized() if at != room / 2.0 else Vector2.DOWN
 				var reach := minf(area.size.x / 2.0 / maxf(absf(way.x), 0.001), area.size.y / 2.0 / maxf(absf(way.y), 0.001))
 				at = room / 2.0 + way * reach
@@ -3233,9 +3040,6 @@ class Field extends Control:
 			draw_string_outline(font, spot, line, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 5, Color(0, 0, 0, 0.8 * see))
 			draw_string(font, spot, line, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 1, 1, see))
 
-	# --- Loadout cards ---
-
-	# The game always lays out four. Hides the spaces you weren't dealt a card for.
 	func deal(n: int) -> void:
 		var g = gm()
 		if g == null:
@@ -3245,17 +3049,11 @@ class Field extends Control:
 			if is_instance_valid(card):
 				card.visible = i < n
 
-	# --- The VIP's helmet ---
-
-	# An armoured VIP wears one of SMOG's helmets over their own look. A headshot that the
-	# armour stops knocks it off, as it does theirs.
 	func _helmets() -> void:
 		for h in Globals.get_all_humans():
 			if not is_instance_valid(h) or not h.is_vip or not h.alive or h.has_meta("wj_helmet"):
 				continue
 			var v = h.visual_layer_manager
-			# The game changes their clothes a few frames after making them the VIP. The head
-			# goes on last.
 			if not is_instance_valid(v) or not v.get_layers().any(func(l): return l.cosmetic_reference == v.HEAD_VIP):
 				continue
 			h.set_meta("wj_helmet", true)
@@ -3265,7 +3063,6 @@ class Field extends Control:
 				"pattern1_index": 0, "pattern2_index": 0, "pattern3_index": 0, "pattern4_index": 0})
 			h.has_helmet = true
 
-	# SMOG's page in the buy menu, which would otherwise be the deathmatch one.
 	func _briefing() -> void:
 		var g = gm()
 		if g == null or not "saved_vip_id" in g or g.scenario_list.has("wjvip_police"):
@@ -3275,8 +3072,6 @@ class Field extends Control:
 		s.color = Color(0.45, 0.65, 1.0)
 		s.desc_lines = ["Stop the VIP before all the calls are made.", "Arresting them pays more than killing them.", "They're armoured. Watch for the helmet and the shield."] as Array[String]
 		g.scenario_list["wjvip_police"] = s
-
-	# --- Ready ---
 
 	func _ready_state() -> void:
 		var d: Dictionary = m.data.get("ready", {})
@@ -3298,21 +3093,14 @@ class Field extends Control:
 		m.send("!unready" if bool(m.data.get("ready", {}).get("me", false)) else "!ready")
 		m.sound("click")
 
-
-# =============================================================================
-# Games
-# =============================================================================
-
-# Where a game is drawn. The page asks the server, then hands the answer to answer(); the
-# animation plays and calls finished() once the result may be seen.
 class Stage extends Control:
 	var m
 	var w
-	var home                    # the games page
+	var home
 	var id := ""
-	var picks: Array = []       # [value, label, colour name]
-	var several := false        # more than one may be in the air
-	var asking := 0             # answers still to come
+	var picks: Array = []
+	var several := false
+	var asking := 0
 	var waited := 0.0
 	var t := 0.0
 	var word := "PLAY"
@@ -3372,8 +3160,6 @@ class Stage extends Control:
 		step(minf(delta, 0.2))
 		queue_redraw()
 
-	# --- drawing helpers ---
-
 	func felt(a := Color("0f7a3d"), b := Color("07441f")) -> void:
 		draw_texture_rect(Ui.grad([a.to_html(false), 0.0, b.to_html(false), 1.0]), Rect2(Vector2.ZERO, size), false)
 
@@ -3394,8 +3180,6 @@ class Stage extends Control:
 			pts.append(at + Vector2(cos(i / 28.0 * TAU) * rx, sin(i / 28.0 * TAU) * ry))
 		draw_colored_polygon(pts, c)
 
-
-# Coins, rays and the amount won, over the top of a stage.
 class Sparkle extends Control:
 	var bits: Array = []
 	var words: Array = []
@@ -3456,11 +3240,10 @@ class Sparkle extends Control:
 			draw_string_outline(f, p, x.s, HORIZONTAL_ALIGNMENT_LEFT, -1, px, 9, Color(0.05, 0.05, 0.1, c.a * 0.85))
 			draw_string(f, p, x.s, HORIZONTAL_ALIGNMENT_LEFT, -1, px, c)
 
-
 class CoinStage extends Stage:
 	var spin := 0.0
 	var up := 0.0
-	var state := 0              # 0 resting, 1 in the air, 2 coming down
+	var state := 0
 	var from := 0.0
 	var to := 0.0
 	var fall := 0.0
@@ -3537,12 +3320,11 @@ class CoinStage extends Stage:
 			plate(Rect2(size.x * side[1] - 48.0, size.y * 0.5 - 16.0, 96, 32), Color(0, 0, 0, 0.42 if lit else 0.18), Color("ffd447") if lit else Color.TRANSPARENT, 16)
 			say(Vector2(size.x * side[1], size.y * 0.5), side[0], 15, Color("ffe38a") if lit else Color(1, 1, 1, 0.6))
 
-
 class SlotStage extends Stage:
 	const FACES := ["7", "BAR", "BELL", "CHRY", "LMN"]
 	var strips: Array = []
 	var at := [0.0, 0.0, 0.0]
-	var mode := [0, 0, 0]       # 0 still, 1 spinning, 2 stopping
+	var mode := [0, 0, 0]
 	var from := [0.0, 0.0, 0.0]
 	var to := [0.0, 0.0, 0.0]
 	var when := [0.0, 0.0, 0.0]
@@ -3596,7 +3378,6 @@ class SlotStage extends Stage:
 				at[i] += delta * 21.0
 				if floorf(at[i]) != before and i == 0:
 					m.sound("tick", 0.8, 0.3)
-				# Each reel stops after the one before; the last keeps you waiting if the first two match.
 				if not d.is_empty() and clock > 0.6 + i * 0.38 and (i == 0 or mode[i - 1] == 0):
 					var target := int(at[i]) + 5
 					while strips[i][posmod(target, 15)] != d.reels[i]:
@@ -3648,7 +3429,6 @@ class SlotStage extends Stage:
 					if mode[i] == 1:
 						draw_texture_rect(Ui.glyph(strips[i][posmod(int(base) + k, 15)], 72), r.grow_individual(0, 16, 0, 16), false, Color(1, 1, 1, 0.35))
 					draw_texture_rect(Ui.glyph(strips[i][posmod(int(base) + k, 15)], 72), r, false, Color(1, 1, 1, fade))
-		# Cover what spills out above and below the window.
 		plate(Rect2(cab.position, Vector2(cab.size.x, 42)), ["e8394b", 0.0, "c42a3b", 1.0], Color.TRANSPARENT, [13, 13, 0, 0])
 		plate(Rect2(cab.position.x, frame.end.y, cab.size.x, cab.end.y - frame.end.y), ["8a1322", 0.0, "7d0f1e", 1.0], Color.TRANSPARENT, [0, 0, 13, 13])
 		draw_rect(Rect2(0, 0, size.x, cab.position.y - 5), Color("7a1420"))
@@ -3671,7 +3451,6 @@ class SlotStage extends Stage:
 		draw_line(Vector2(frame.position.x - 8, mid), Vector2(frame.end.x + 8, mid), Color("ffef8a") if on else Color(0.85, 0.1, 0.15, 0.55), 4.0 if on else 2.0)
 		if on:
 			draw_rect(Rect2(frame.position.x, mid - cell / 2.0, frame.size.x, cell), Color(1, 0.9, 0.3, 0.25))
-		# The arm on the side.
 		var pivot := Vector2(cab.end.x + 14, size.y * 0.58)
 		var knob := pivot + Vector2(16, lerpf(-96.0, 66.0, sin(minf(lever, 1.0) * PI)))
 		plate(Rect2(cab.end.x + 3, pivot.y - 20, 18, 40), Color("c9a24a"), Color("6d5216"), 4)
@@ -3679,7 +3458,6 @@ class SlotStage extends Stage:
 		draw_circle(knob, 14, Color("7d0f1e"))
 		draw_circle(knob - Vector2(1, 1), 13, Color("e8394b"))
 		draw_circle(knob - Vector2(4, 5), 4, Color("ffb3bb"))
-
 
 class DiceStage extends Stage:
 	var state := 0
@@ -3763,7 +3541,6 @@ class DiceStage extends Stage:
 		if sum != "":
 			say(Vector2(size.x / 2.0, size.y - 34), sum, 20, Color("ffe38a"))
 
-
 class RouletteStage extends Stage:
 	const ORDER := [0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26]
 	const RED := [1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]
@@ -3774,7 +3551,7 @@ class RouletteStage extends Stage:
 	var clock := 0.0
 	var swing := 0.0
 	var d := {}
-	var spots := {}            # pick -> where it is on the table
+	var spots := {}
 	var last := -1
 	var past: Array = []
 
@@ -3818,7 +3595,6 @@ class RouletteStage extends Stage:
 			if not d.is_empty() and clock > 0.7:
 				state = 2
 				clock = 0.0
-				# Lands on the right pocket of a wheel that is still turning.
 				var end := pocket(int(d.n))
 				swing = fposmod(ball - wheel - end, TAU) + TAU * 5.0
 		else:
@@ -3876,7 +3652,6 @@ class RouletteStage extends Stage:
 			draw_circle(bp + Vector2(1, 2), 6, Color(0, 0, 0, 0.4))
 			draw_circle(bp, 6, Color("f2f4f8"))
 			draw_circle(bp - Vector2(1.5, 1.5), 2.2, Color.WHITE)
-		# The table.
 		var x := c.x + r + 30.0
 		var cw := minf((size.x - x - 14.0) / 12.0, 34.0)
 		var ch := 46.0
@@ -3916,11 +3691,10 @@ class RouletteStage extends Stage:
 					home.set_pick("green" if key == "0" else key)
 					m.sound("tick", 0.6)
 
-
 class PlinkoStage extends Stage:
 	const PAYS := [22.0, 5.0, 2.0, 1.1, 0.7, 0.4, 0.7, 1.1, 2.0, 5.0, 22.0]
 	var balls: Array = []
-	var hits := {}             # pin -> when it was last struck
+	var hits := {}
 	var lit := {}
 
 	func set_up() -> void:
@@ -4004,10 +3778,9 @@ class PlinkoStage extends Stage:
 			draw_circle(p, 8, Color("ff8a2a"))
 			draw_circle(p - Vector2(2.5, 2.5), 3, Color("ffd9b0"))
 
-
 class CrashStage extends Stage:
 	var c := {"s": "idle", "bets": [], "past": []}
-	var since := 0.0            # seconds climbing, or since it blew up
+	var since := 0.0
 	var stars: Array = []
 	var smoke: Array = []
 
@@ -4157,7 +3930,6 @@ class CrashStage extends Stage:
 		draw_circle(Vector2(-1.5, -4.5), 2, Color("a9ccff"))
 		draw_set_transform(Vector2.ZERO)
 
-
 class RaceStage extends Stage:
 	const SILKS := ["e23a4c", "2f7df0", "f2b012", "35a344", "a040e6"]
 	var r := {"s": "idle", "pos": [0, 0, 0, 0, 0], "bets": []}
@@ -4298,7 +4070,6 @@ class RaceStage extends Stage:
 		draw_line(p + Vector2(0, -18), p + Vector2(-2, -9), Color(SILKS[i]), 7.0, true)
 		say(p + Vector2(-1, -3), str(i + 1), 10)
 
-
 class LotteryStage extends Stage:
 	var g := {}
 	var bits: Array = []
@@ -4364,7 +4135,6 @@ class LotteryStage extends Stage:
 			draw_texture_rect(Ui.glyph("coin", 18), Rect2(q.position + Vector2(8, 16), Vector2(18, 18)), false)
 		draw_set_transform(Vector2.ZERO)
 
-
 class WheelStage extends Stage:
 	var turn := 0.0
 	var speed := 0.0
@@ -4383,7 +4153,6 @@ class WheelStage extends Stage:
 		return m.data.get("server", {}).get("spin", [50, 100, 200, 300, 500, 800, 1500, 5000])
 
 	func order() -> Array:
-		# Big prizes spread around the wheel instead of side by side.
 		return [7, 0, 4, 2, 6, 1, 5, 3]
 
 	func rules() -> Array:
@@ -4466,9 +4235,7 @@ class WheelStage extends Stage:
 		draw_colored_polygon(PackedVector2Array([Vector2(-10, -8), Vector2(10, -8), Vector2(0, 19)]), Color("e8394b"))
 		draw_set_transform(Vector2.ZERO)
 
-
 const GAMES := [["flip", "Coinflip"], ["slots", "Slots"], ["dice", "Dice"], ["roulette", "Roulette"], ["plinko", "Plinko"], ["crash", "Crash"], ["race", "Horses"], ["ticket", "Lottery"], ["spin", "Daily spin"]]
-
 
 class GamesPage extends Page:
 	var stage: Stage = null
@@ -4482,7 +4249,7 @@ class GamesPage extends Page:
 	var pick_buttons := {}
 	var recent: VBoxContainer
 	var pot_label: Label = null
-	var flying := 0             # results not shown yet
+	var flying := 0
 
 	func build() -> void:
 		var strip := HBoxContainer.new()
@@ -4542,7 +4309,6 @@ class GamesPage extends Page:
 		sparkle = Sparkle.new()
 		stage.add_child(sparkle)
 		middle.add_child(shell)
-		# Betting controls.
 		var bar := PanelContainer.new()
 		bar.add_theme_stylebox_override("panel", Ui.box(Ui.col("body"), Ui.col("line"), 4, 11, 9))
 		middle.add_child(bar)
@@ -4581,7 +4347,6 @@ class GamesPage extends Page:
 			bits.append(Ui.gap())
 			bits.append(go_button)
 			rows.add_child(Ui.row(bits, 5))
-		# The side: prize, what it pays, recent results.
 		if id == "slots":
 			var j := Ui.panel("Jackpot", aside)
 			pot_label = Ui.text(Ui.commas(int(m.data.get("games", {}).get("jackpot", 0))), 30, "gold", true)
@@ -4670,7 +4435,6 @@ class GamesPage extends Page:
 			m.wj("me")
 		buttons()
 
-	# The animation has finished, so the result can be shown.
 	func finished(d: Dictionary) -> void:
 		flying = maxi(flying - 1, 0)
 		m.data["coins"] = int(d.bal)
@@ -4754,12 +4518,6 @@ class GamesPage extends Page:
 				pot_label.text = Ui.commas(int(m.data.games.jackpot))
 			buttons()
 
-
-# =============================================================================
-# Pages of the player menu
-# =============================================================================
-
-# A name drawn in its colour, animated ones included.
 class NameLabel extends Label:
 	var m
 	var spec := ""
@@ -4780,7 +4538,6 @@ class NameLabel extends Label:
 		if is_visible_in_tree() and spec != "" and m._has_spec(spec):
 			m._tint_label(self, spec)
 
-
 class Pages:
 	static func make(id: String) -> Page:
 		match id:
@@ -4798,6 +4555,10 @@ class Pages:
 			"match": return MatchPage.new()
 			"log": return LogPage.new()
 			"fun": return FunPage.new()
+			"wild": return WildPage.new()
+			"roles": return RolesPage.new()
+			"vips": return VipsPage.new()
+			"looks": return LooksPage.new()
 			"mega": return MegaPage.new()
 			"term": return ConsolePage.new()
 			"lobby": return LobbyPage.new()
@@ -4808,7 +4569,6 @@ class Pages:
 			"bans": return BansPage.new()
 			"hlog": return HostLogPage.new()
 		return HomePage.new()
-
 
 class HomePage extends Page:
 	func build() -> void:
@@ -4846,7 +4606,6 @@ class HomePage extends Page:
 		right.add_theme_constant_override("separation", 10)
 		two.add_child(left)
 		two.add_child(right)
-		# Today
 		var today := Ui.panel("Today", left)
 		var dd: Dictionary = me.daily
 		var goal := ProgressBar.new()
@@ -4861,7 +4620,6 @@ class HomePage extends Page:
 		today.add_child(Ui.row([Ui.wide(Ui.text("Free daily spin", 13, null, true)), button("Spin the wheel" if free else "Used today", func(): play_page("spin"), "go" if free else "")]))
 		var fight := Ui.panel("Rivals", left, true)
 		fight.add_child(Ui.para(str(me.get("rivals", "No rivalries yet.")), "text"))
-		# Play
 		var play := Ui.panel("Play", right)
 		play.add_child(Ui.para("Bet coins you've earned while you wait for the next round."))
 		var g := HFlowContainer.new()
@@ -4874,7 +4632,7 @@ class HomePage extends Page:
 		act.add_child(Ui.row([Ui.wide(Ui.para("Bored of this map?", "text")), button("Vote to change map", func(): m.run("!rtv"), "", "Once enough players ask, everyone votes on the next map.")]))
 		act.add_child(Ui.row([Ui.wide(Ui.para("Someone ruining it?", "text")), button("Report a player", func(): w.go("people"))]))
 		if str(m.data.get("server", {}).get("discord", "")).begins_with("https://discord.gg/"):
-			act.add_child(Ui.row([Ui.wide(Ui.para("Events, updates and appeals", "text")), button("Open Discord", func(): OS.shell_open(m.data.server.discord), "", "Opens the invite in your browser.")]))
+			act.add_child(Ui.row([Ui.wide(Ui.para("Events, updates and appeals", "text")), button("Open Discord", func(): m.open_discord(str(m.data.server.discord)), "", "Opens the invite in your browser.")]))
 
 	func play_page(id: String) -> void:
 		if id != "spin":
@@ -4902,8 +4660,6 @@ class HomePage extends Page:
 		if topic in ["me", "server"]:
 			build()
 
-
-# Player against player.
 class DuelPage extends Page:
 	var kind := "flip"
 	var foe := ""
@@ -5004,7 +4760,6 @@ class DuelPage extends Page:
 		if topic == "players":
 			fill()
 
-	# We accepted: get ready for the result.
 	func waiting(d: Dictionary) -> void:
 		ring.begin(str(d.kind), str(d["from"]), int(d.bet))
 
@@ -5035,13 +4790,11 @@ class DuelPage extends Page:
 					m.set_balance(int(d.bal))
 					m.history.push_front([DUELS[d.kind][0] + " v " + str(d.opp), int(d.net)]))
 
-
-# Two sides, a drum roll and a winner.
 class Ring extends Stage:
 	var kind := "flip"
 	var foe := ""
 	var bet := 0
-	var state := "idle"         # idle, ready, sent, choose, wait, roll, done
+	var state := "idle"
 	var clock := 0.0
 	var chosen := ""
 	var d := {}
@@ -5150,7 +4903,6 @@ class Ring extends Stage:
 		if bet > 0 and state in ["sent", "wait", "choose", "roll"]:
 			say(Vector2(size.x / 2.0, 70), "%s in the pot" % Ui.commas(bet * 2), 14)
 
-
 class LevelPage extends Page:
 	func build() -> void:
 		clear(self)
@@ -5248,7 +5000,6 @@ class LevelPage extends Page:
 		if topic == "server":
 			build()
 
-
 class ColoursPage extends Page:
 	var chosen := ["", ""]
 	var big: NameLabel
@@ -5284,6 +5035,19 @@ class ColoursPage extends Page:
 				grid.add_child(cell(c, cost))
 			p.add_child(grid)
 			i += 1
+		var extra: Array = m.data.get("server", {}).get("mycolours", []).filter(func(x): return int(x[2]) > 0 or int(x[3]) > 0 or owned().has(str(x[0])))
+		if not extra.is_empty():
+			var grid := GridContainer.new()
+			grid.columns = 7
+			grid.add_theme_constant_override("h_separation", 5)
+			grid.add_theme_constant_override("v_separation", 5)
+			var p := Ui.panel("Only on Wee Johns", all)
+			for x in extra:
+				var b := cell([str(x[0]), str(x[1]), str(x[4])], int(x[2]))
+				hinted(b, "%s%s" % [Ui.commas(int(x[2])) + " coins" if int(x[2]) > 0 else "Not for sale", ". Free for %s" % ["", "VIP and up", "VIP+ and up", "VIP++"][int(x[3])] if int(x[3]) > 0 else ""])
+				grid.add_child(b)
+			p.add_child(grid)
+			all.move_child(p.get_parent().get_parent(), 0)
 		all.add_child(maker())
 		add_child(Ui.scroll(all))
 		add_child(Ui.row([slider("Animation speed", 0.25, 4.0, 0.05, m.my_color_speed, func(v): return "%.2fx" % v, func(v):
@@ -5296,7 +5060,7 @@ class ColoursPage extends Page:
 		return Array(str(m.data.get("me", {}).get("owned", "")).split(",", false))
 
 	func has_it(id: String) -> bool:
-		return owned().has(id) or int(m.data.get("me", {}).get("tier", 0)) >= 2
+		return owned().has(id) or int(m.data.get("me", {}).get("tier", 0)) >= 2 and not m.data.get("server", {}).get("mycolours", []).any(func(x): return str(x[0]) == id)
 
 	func cell(c: Array, cost: int) -> Button:
 		var b := Button.new()
@@ -5304,7 +5068,7 @@ class ColoursPage extends Page:
 		b.custom_minimum_size = Vector2(0, 40)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.clip_contents = true
-		var l := NameLabel.make(m, str(c[0]).capitalize(), c[1], 14)
+		var l := NameLabel.make(m, str(c[2] if c.size() > 2 else c[0]).capitalize(), c[1], 14)
 		l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -5324,7 +5088,7 @@ class ColoursPage extends Page:
 		var mine := has_it(chosen[0])
 		var on: bool = m._base_spec(m._color_for(Network.steam_id)) == m._base_spec(chosen[1])
 		act.text = "Wearing it" if on else ("Wear it" if mine else "Buy for %s" % Ui.commas(price))
-		act.disabled = on or not mine and int(m.data.get("coins", 0)) < price
+		act.disabled = on or not mine and (int(m.data.get("coins", 0)) < price or price <= 0)
 		about.text = "%s. %s" % [str(chosen[0]).capitalize(), "Yours." if mine else ("You need %s more coins." % Ui.commas(price - int(m.data.get("coins", 0))) if int(m.data.get("coins", 0)) < price else "Yours to keep once bought.")]
 		mark()
 
@@ -5355,12 +5119,12 @@ class ColoursPage extends Page:
 			else:
 				mark()
 
-	# VIP++ members can make their own.
 	func maker() -> Control:
 		var hold := VBoxContainer.new()
 		var tier := int(m.data.get("me", {}).get("tier", 0))
-		var open := tier >= 3 or bool(m.data.get("me", {}).get("admin", false))
-		var p := Ui.panel("Make your own%s" % ("" if open else "   for VIP++ members"), hold)
+		var open := tier >= 3 or is_admin(m.data.get("me", {}))
+		var p := Ui.panel("Make your own", hold, false, badge("VIP++ only"))
+		p.add_child(note_for(tier, open, "a colour of your own"))
 		var kind := 0
 		var opts := {"kind": 0, "glow": false, "fast": false, "out": 0}
 		var a := picker(Color("ff8019"))
@@ -5394,11 +5158,13 @@ class ColoursPage extends Page:
 			opts.glow = v
 			show_it.call()), check("Fast", false, func(v):
 			opts.fast = v
-			show_it.call()), Ui.text("Outline 0-12"), outline, line, Ui.gap(), button("Wear this", func(): m.run("!customcolor " + spec.call()), "go")]))
+			show_it.call()), Ui.text("Outline 0-12"), outline, line, Ui.gap(), button("Wear this" if open else "VIP++ only", func(): m.run("!customcolor " + spec.call()), "go" if open else "")]))
 		b.visible = false
 		c.visible = false
 		if not open:
-			block(p)
+			for x in p.find_children("*", "Button", true, false):
+				if x.text == "VIP++ only":
+					x.disabled = true
 		return hold
 
 	func picker(c: Color) -> Swatch:
@@ -5408,6 +5174,20 @@ class ColoursPage extends Page:
 		k.custom_minimum_size = Vector2(52, 26)
 		return k
 
+	static func is_admin(me: Dictionary) -> bool:
+		return bool(me.get("boss", false)) or (me.perms.has("looks") if me.has("perms") else bool(me.get("admin", false)))
+
+	static func badge(words: String) -> Control:
+		var b := PanelContainer.new()
+		b.add_theme_stylebox_override("panel", Ui.box(Color("ffd447"), Color("a87b00"), 4, 7, 1))
+		b.add_child(Ui.text(words, 12, Color("2a1d00"), true))
+		return b
+
+	static func note_for(tier: int, open: bool, what: String) -> Control:
+		if tier >= 3:
+			return Ui.para("Included with your VIP++.")
+		return Ui.para("You can use this because you're an admin. Players need VIP++." if open else "You need VIP++ for %s. You can still try it out here to see how it looks." % what if what.begins_with("a colour") else "You need VIP++ for %s." % what, "text")
+
 	static func block(node: Node) -> void:
 		for c in node.get_children():
 			if c is BaseButton:
@@ -5415,7 +5195,6 @@ class ColoursPage extends Page:
 			elif c is LineEdit:
 				c.editable = false
 			block(c)
-
 
 class TitlesPage extends Page:
 	func build() -> void:
@@ -5432,6 +5211,13 @@ class TitlesPage extends Page:
 		var shop := group("Shop   %s coins each" % Ui.commas(cost), all)
 		for id in ["rookie", "veteran", "legend", "boss", "clown", "ghost", "king", "sweat", "og", "menace"]:
 			shop.add_child(chip(id, TITLE_DISPLAY[id], mine.has(id), now, cost))
+		var own: Array = m.data.get("server", {}).get("mytitles", []).filter(func(x): return int(x[2]) > 0 or int(x[3]) > 0 or mine.has(str(x[0])))
+		if not own.is_empty():
+			var g := group("Only on Wee Johns", all)
+			for x in own:
+				var c := chip(str(x[0]), str(x[1]), mine.has(str(x[0])), now, int(x[2]))
+				hinted(c, "%s%s" % [Ui.commas(int(x[2])) + " coins" if int(x[2]) > 0 else "Not for sale", ". Free for %s" % ["", "VIP and up", "VIP+ and up", "VIP++"][int(x[3])] if int(x[3]) > 0 else ""])
+				g.add_child(c)
 		var vip := group("VIP members", all)
 		for id in ["vip", "elite", "patron", "icon"]:
 			vip.add_child(chip(id, id.to_upper(), mine.has(id), now, 0))
@@ -5443,10 +5229,10 @@ class TitlesPage extends Page:
 				hinted(c, str(a[1]))
 				won.add_child(c)
 		add_child(Ui.scroll(all))
-		var open := int(me.get("tier", 0)) >= 3 or bool(me.get("admin", false))
+		var open := int(me.get("tier", 0)) >= 3 or ColoursPage.is_admin(me)
 		var words := field("Your own tag, up to 20 letters", 260)
 		words.max_length = 20
-		var strip := Ui.row([Ui.text("Custom tag (VIP++)"), words, button("Wear it", func(): m.run("!tag " + words.text.strip_edges()), "go"), button("Remove", func(): m.run("!tag clear"))])
+		var strip := Ui.row([Ui.text("Your own tag"), ColoursPage.badge("VIP++ only"), words, button("Wear it", func(): m.run("!tag " + words.text.strip_edges()), "go" if open else ""), button("Remove", func(): m.run("!tag clear"))])
 		add_child(strip)
 		if not open:
 			ColoursPage.block(strip)
@@ -5481,7 +5267,6 @@ class TitlesPage extends Page:
 	func refresh(topic: String) -> void:
 		if topic in ["me", "server"]:
 			build()
-
 
 class TopPage extends Page:
 	const KINDS := [["score", "Score"], ["kills", "Kills"], ["wins", "Wins"], ["mvps", "MVPs"], ["arrests", "Arrests"], ["headshots", "Headshots"], ["coins", "Coins"], ["karma", "Karma"], ["playtime", "Time played"], ["beers", "Beers"]]
@@ -5527,7 +5312,6 @@ class TopPage extends Page:
 			line.get_child(0).get_child(3).custom_minimum_size.x = 110
 			line.get_child(0).get_child(3).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 			list.add_child(line)
-
 
 class PeoplePage extends Page:
 	var list: VBoxContainer
@@ -5577,7 +5361,7 @@ class PeoplePage extends Page:
 			if int(p.vip) > 0:
 				bits.append(Ui.text("VIP" + "+".repeat(int(p.vip) - 1), 12, "gold", true))
 			if p.admin:
-				bits.append(Ui.text("Admin", 12, "bad", true))
+				bits.append(Ui.text(str(p.get("role", "")) if str(p.get("role", "")) != "" else "Admin", 12, "bad", true))
 			if p.mod:
 				bits.append(Ui.text("Has the mod", 12, "good"))
 			var pid := int(p.id)
@@ -5615,29 +5399,50 @@ class PeoplePage extends Page:
 		if topic == "players":
 			fill()
 
-
 class InfoPage extends Page:
 	func build() -> void:
 		clear(self)
+		var all := VBoxContainer.new()
+		all.add_theme_constant_override("separation", 10)
+		add_child(Ui.scroll(all))
 		var s: Dictionary = m.data.get("server", {})
-		var p := Ui.panel("Rules", self)
+		var p := Ui.panel("Rules", all)
 		var n := 0
 		for r in str(s.get("rules", "")).split("||", false):
 			n += 1
 			p.add_child(Ui.row([Ui.text("%d." % n, 13, "sel", true), Ui.para(str(r).strip_edges(), "text")]))
 		if n == 0:
 			p.add_child(Ui.para("No rules have been set."))
-		var v := Ui.panel("VIP", self)
+		var v := Ui.panel("VIP", all)
 		var me: Dictionary = m.data.get("me", {})
 		if int(me.get("tier", 0)) > 0:
 			var left := (float(me.get("vip_until", 0)) - Time.get_unix_time_from_system()) / 86400.0
 			v.add_child(Ui.para("You're VIP%s%s. Thank you for supporting the server." % ["+".repeat(int(me.tier) - 1), " for another %d days" % ceili(left) if left > 0.0 and left < 4000.0 else ""], "text"))
 		else:
-			v.add_child(Ui.para("VIP: double XP, a gold tag, extra colours and titles, and a higher bet limit. VIP+: every colour in the shop. VIP++: your own colours and tags. Reaching level 10 earns a free month.", "text"))
+			v.add_child(Ui.para("Every tier gets a gold tag, VIP colours and titles, and a faster place in line. VIP+ adds every shop colour. VIP++ adds your own colour, tag and join message. Reaching level 10 earns a free month.", "text"))
+		if s.has("perks"):
+			var g := GridContainer.new()
+			g.columns = 4
+			g.add_theme_constant_override("h_separation", 26)
+			for h in ["", "VIP", "VIP+", "VIP++"]:
+				g.add_child(Ui.text(h, 13, null, true))
+			for x in s.perks:
+				if x[0] == "hello":
+					continue
+				g.add_child(Ui.text(str(x[1])))
+				for i in 3:
+					g.add_child(Ui.text("-" if int(x[2 + i]) == 0 else Ui.commas(int(x[2 + i])) + ("%" if x[5] == "%" else " " + str(x[5])), 13, "gold" if int(me.get("tier", 0)) == i + 1 else null))
+			v.add_child(g)
+		if int(me.get("gift", 0)) > 0:
+			v.add_child(Ui.row([Ui.wide(Ui.para("Once a month you can give a friend %d days of VIP." % int(me.gift), "text")), button("Give it to someone", func(): m.run("!giftvip"), "", "Then type the player's number in chat.")]))
+		if int(me.get("tier", 0)) >= 3:
+			var hi := field("Your own words, after your name", 0, str(me.get("joinmsg", "")))
+			hi.max_length = 60
+			v.add_child(Ui.row([Ui.text("When you join, everyone sees"), hi, button("Save", func(): m.run("!joinmsg " + (hi.text.strip_edges() if hi.text.strip_edges() != "" else "clear")))]))
 		v.add_child(Ui.row([button("How to get it", func(): m.run("!vip"))]))
-		var c := Ui.panel("Chat commands", self)
+		var c := Ui.panel("Chat commands", all)
 		c.add_child(Ui.para("Everything here works from chat too: !stats, !shop, !slots, !report and the rest. Type !help for the list. Commands that need more ask you for it.", "text"))
-		var a := Ui.panel("About this mod", self)
+		var a := Ui.panel("About this mod", all)
 		a.add_child(Ui.para("Wee Johns Server Pack %s. It's free, it only changes what you see, and players without it aren't affected." % VERSION, "text"))
 		m.updates.rows(self, a)
 		a.add_child(Ui.row([button("Open its page on GitHub", func(): OS.shell_open(REPO))]))
@@ -5645,7 +5450,6 @@ class InfoPage extends Page:
 	func refresh(topic: String) -> void:
 		if topic == "server":
 			build()
-
 
 class GearPage extends Page:
 	func build() -> void:
@@ -5692,15 +5496,8 @@ class GearPage extends Page:
 		m.set_pref("dark_mode", dark)
 		m.restyle.call_deferred()
 
-
-# =============================================================================
-# Tools for your own lobby
-# =============================================================================
-
 class Tools extends Node:
 	var m
-
-	# --- For whoever hosts: the same things the server's admin commands do ---
 
 	func body_of(id: int):
 		var h = Globals.get_human_by_id(id)
@@ -5767,21 +5564,15 @@ class Tools extends Node:
 			if is_instance_valid(h) and h.alive:
 				Network.send(0, h, "RPC_toggle_ragdoll", [false]))
 
-
-# =============================================================================
-# Admin pages (F7)
-# =============================================================================
-
 const TRICKS := [
 	["fling", "Fling", "Throws them into the air."], ["ragdoll", "Knock over", "They fall down for 5 seconds."], ["freeze", "Freeze", "Stops them on the spot until you unfreeze them."], ["unfreeze", "Unfreeze", ""],
 	["drunk", "Make drunk", "Wobbly screen and a stun."], ["disarm", "Disarm", "Drops what they're holding."], ["suit", "VIP suit", "Dresses them as the VIP."], ["beer", "Rain beer", "Six beers from above."],
 	["ball", "Drop a ball", "A basketball to the head."], ["party", "Confetti", ""], ["bring", "Bring to me", "You need to be alive."], ["goto", "Go to them", "You need to be alive."]]
 
-
 class AdminPage extends Page:
 	var who := ""
 	var who_name := ""
-	var who_mod := ""         # their version of the client mod
+	var who_mod := ""
 	var picker: VBoxContainer
 	var wait := 0.0
 
@@ -5864,7 +5655,6 @@ class AdminPage extends Page:
 			else:
 				w.toast(m.tools.act(kind, up.pick_random() if who == "random" else int(who)))
 
-
 class DashPage extends AdminPage:
 	var tiles: HBoxContainer
 	var state: Label
@@ -5925,7 +5715,6 @@ class DashPage extends AdminPage:
 			for e in m.data.log.list.slice(0, 40):
 				picker.add_child(LogPage.line(m, e))
 
-
 class StaffPage extends AdminPage:
 	var head: Label
 	var mod_line: Label
@@ -5967,7 +5756,7 @@ class StaffPage extends AdminPage:
 		var vip := field("", 60, "30")
 		var gift := choice(["Beer case", "Megaphone", "Medkit", "Stimulants", "Smoke grenade", "Frag grenade", "Molotov", "Shield bzt", "Rpg", "Kuvalda"], 0, func(_i): pass, 118)
 		g.add_child(Ui.row([coins, button("Add coins", func(): cmd("!addcoins % " + coins.text)), button("Set coins", func(): cmd("!setcoins % " + coins.text)), Ui.gap(), gift, button("Hand it over", func(): cmd("!gift % " + gift.get_item_text(gift.selected)))]))
-		g.add_child(Ui.row([look, button("Give title", func(): cmd("!givetitle % " + look.text)), button("Give colour", func(): cmd("!givecolor % " + look.text)), Ui.gap(), Ui.text("VIP for"), vip, Ui.text("days"), button("Give VIP", func(): cmd("!vipgrant % " + vip.text))]))
+		g.add_child(Ui.row([look, button("Give title", func(): cmd("!givetitle % " + look.text)), button("Give colour", func(): cmd("!givecolor % " + look.text)), Ui.gap(), Ui.text("VIP for"), vip, Ui.text("days"), button("VIP", func(): cmd("!vipgrant % VIP " + vip.text)), button("VIP+", func(): cmd("!vipgrant % VIP+ " + vip.text)), button("VIP++", func(): cmd("!vipgrant % VIP++ " + vip.text))]))
 
 	func picked() -> void:
 		head.text = who_name
@@ -5978,7 +5767,6 @@ class StaffPage extends AdminPage:
 		var d: Dictionary = m.data.get("admin", {})
 		if d.has("modders"):
 			count.text = "%d of %d here have the client mod (marked W). Players who have ever used it: %d." % [d.list.filter(func(p): return str(p.get("ver", "")) != "").size(), d.list.size(), int(d.modders)]
-
 
 class MatchPage extends AdminPage:
 	var opts: VBoxContainer
@@ -6033,7 +5821,6 @@ class MatchPage extends AdminPage:
 		for o in d.opts:
 			var state := ["default", "on", "off"].find(str(o[1]))
 			opts.add_child(Ui.row([Ui.wide(Ui.text(str(o[0]))), choice(["Mode decides", "Always on", "Always off"], state, func(i): m.run("!option %s %s" % [o[0], ["clear", "on", "off"][i]]), 150)]))
-
 
 class LogPage extends Page:
 	var kind := "all"
@@ -6095,7 +5882,6 @@ class LogPage extends Page:
 		for e in m.data.log.list:
 			list.add_child(line(m, e))
 
-
 class FunPage extends AdminPage:
 	func build() -> void:
 		var two := HBoxContainer.new()
@@ -6136,7 +5922,6 @@ class FunPage extends AdminPage:
 				Globals.get_level().gamemode.return_to_lobby(), "red"), "red")]))
 		right.add_child(Ui.para("Players see these happen to them without any mod. Tricks only work on someone who is alive."))
 
-
 class MegaPage extends Page:
 	func build() -> void:
 		var p := Ui.panel("Banner across the top of the screen", self)
@@ -6165,7 +5950,6 @@ class MegaPage extends Page:
 		for t in ["Last round before the map changes", "Be nice, it's only a game", "No team killing please", "Admin is watching", "Back in five minutes"] + (["Type !mod for free coins and extra XP", "Type !discord to join the community"] if m.on_wj() else []):
 			f.add_child(button(t, func(): words.text = t))
 		q.add_child(f)
-
 
 class ConsolePage extends Page:
 	var out: RichTextLabel
@@ -6219,14 +6003,543 @@ class ConsolePage extends Page:
 			t.append("[color=#%s]%s[/color]" % [Ui.col(l[1]).to_html(false), str(l[0]).replace("[", "[lb]")])
 		out.text = "\n".join(t) if not t.is_empty() else "[color=#%s]Type a command, or press one below. Up and down bring back earlier ones.[/color]" % Ui.col("muted").to_html(false)
 
+class WildPage extends AdminPage:
+	var state: Label
 
-# =============================================================================
-# Running your own lobby
-# =============================================================================
+	func build() -> void:
+		var two := HBoxContainer.new()
+		two.add_theme_constant_override("separation", 10)
+		add_child(Ui.tall(two))
+		var left := VBoxContainer.new()
+		left.custom_minimum_size.x = 290
+		two.add_child(left)
+		var p := Ui.panel("Who", left, true)
+		p.add_child(button("Me", func():
+			who = str(Network.steam_id)
+			who_name = "You"
+			fill()))
+		list_into(p)
+		var right := Ui.wide(VBoxContainer.new())
+		right.add_theme_constant_override("separation", 10)
+		two.add_child(right)
 
-# Does the work behind the F7 pages when you host. Everything here uses what the game already
-# lets a host do, so nobody else needs anything installed. It does nothing in lobbies you
-# don't host, or on a server that has its own admin tools.
+		var a := Ui.panel("Monster", right)
+		a.add_child(Ui.para("Very hard to kill, faster, and one kick sends people across the room. They can also grab people, bodies and furniture and throw them: hold left click with empty hands, look where it should go, let go. Everyone else sees a gas mask.", "text"))
+		a.add_child(Ui.row([button("Turn into a monster", func():
+			if need():
+				run("!monster %s" % who, func(): return m.wild.monster(int(who))), "main"), button("Turn back", func():
+			if need():
+				run("!monster %s off" % who, func(): return m.wild.monster(int(who), false)))]))
+
+		var b := Ui.panel("Your bodyguards", right)
+		b.add_child(Ui.para("Up to 8 armoured guards with pistols, on your team. They leave when the round ends, or when nobody on your team is left.", "text"))
+		b.add_child(Ui.row([button("Add 1", hire.bind(1), "main"), button("Add 4", hire.bind(4), "main"), button("Send them home", func(): run("!guards off", func(): return m.wild.send_away(Network.steam_id)), "red")]))
+		var o: Array = []
+		for x in [["Follow me", "follow"], ["Hunt the other team", "hunt"], ["Stay here", "stay"]]:
+			o.append(button(x[0], func(): run("!guards %s" % x[1], func(): return m.wild.order(Network.steam_id, x[1]))))
+		b.add_child(Ui.row(o))
+		state = Ui.text("", 13, "muted")
+		b.add_child(state)
+
+		var c := Ui.panel("Rocket launcher", right)
+		c.add_child(Ui.row([button("One in front of me", func(): run("!rocket", func(): return m.wild.rocket(Network.steam_id)), "main"), button("One for the player on the left", func():
+			if need():
+				run("!rocket %s" % who, func(): return m.wild.rocket(int(who))))]))
+		c.add_child(Ui.para("The game's own launcher: one rocket, then it's empty."))
+		right.add_child(Ui.para("Nobody else needs a mod for any of this. Using it turns achievements off for everyone until the next map."))
+		count()
+
+	func hire(n: int) -> void:
+		run("!guards %d" % n, func(): return m.wild.hire(Network.steam_id, n))
+
+	func run(command: String, here: Callable) -> void:
+		if m.on_wj():
+			m.run(command)
+		else:
+			w.toast(str(here.call()))
+			count()
+
+	func count() -> void:
+		if not is_instance_valid(state):
+			return
+		var n: int = m.wild.guards_of(Network.steam_id).size()
+		state.text = "You have %d right now." % n if not m.on_wj() else ""
+		state.visible = state.text != ""
+
+	func _process(d: float) -> void:
+		super(d)
+		if Engine.get_process_frames() % 30 == 0:
+			count()
+
+class FindPage extends AdminPage:
+	var find: LineEdit
+	var asked := ""
+	var hits: Array = []
+	var typing := 0.0
+
+	func left_side(into: Control) -> void:
+		var left := VBoxContainer.new()
+		left.custom_minimum_size.x = 270
+		into.add_child(left)
+		var p := Ui.panel("Player", left, true)
+		find = field("Search everyone, or a Steam ID")
+		find.text_changed.connect(func(_t): typing = 0.4)
+		p.add_child(find)
+		list_into(p)
+
+	func people() -> Array:
+		if find == null or find.text.strip_edges() == "":
+			return super()
+		return hits.map(func(h): return {"id": h.id, "n": h.n, "alive": true, "team": -1, "ver": ""})
+
+	func _process(d: float) -> void:
+		super(d)
+		if typing > 0.0:
+			typing -= d
+			if typing <= 0.0:
+				asked = find.text.strip_edges()
+				if asked == "":
+					hits = []
+					fill()
+				else:
+					m.wj("find " + asked)
+
+	func refresh(topic: String) -> void:
+		super(topic)
+		if topic == "find" and str(m.data.find.get("q", "")) == asked:
+			hits = m.data.find.list
+			fill()
+
+	func later(topic: String) -> void:
+		get_tree().create_timer(0.7).timeout.connect(func():
+			if is_inside_tree():
+				m.wj(topic))
+
+	static func day(t: int) -> String:
+		return Time.get_date_string_from_unix_time(t)
+
+class RolesPage extends FindPage:
+	var top: VBoxContainer
+	var staff: VBoxContainer
+	var what: VBoxContainer
+	var days: LineEdit
+	var at := 0
+
+	func build() -> void:
+		var two := HBoxContainer.new()
+		two.add_theme_constant_override("separation", 10)
+		add_child(Ui.tall(two))
+		left_side(two)
+		var right := VBoxContainer.new()
+		right.add_theme_constant_override("separation", 10)
+		two.add_child(Ui.scroll(right))
+		top = Ui.panel("Give a role", right)
+		staff = Ui.panel("Who has a role", right)
+		what = Ui.panel("What each role can do", right)
+		days = field("0", 54, "0")
+		m.wj("roles")
+		draw_all()
+
+	func card() -> Dictionary:
+		return m.data.get("roles", {})
+
+	func boss() -> bool:
+		return bool(m.data.get("me", {}).get("boss", false))
+
+	func role_of(id: String) -> Dictionary:
+		for x in card().get("who", []):
+			if str(x.id) == id:
+				return x
+		return {}
+
+	func role(rid: String) -> Dictionary:
+		for r in card().get("roles", []):
+			if str(r.id) == rid:
+				return r
+		return {}
+
+	func picked() -> void:
+		draw_top()
+
+	func tell(command: String) -> void:
+		m.run(command)
+		later("roles")
+
+	func draw_all() -> void:
+		draw_top()
+		draw_staff()
+		draw_what()
+
+	func draw_top() -> void:
+		if days != null and days.get_parent() != null:
+			days.get_parent().remove_child(days)
+		clear(top)
+		if card().is_empty():
+			top.add_child(Ui.para("Asking the server..."))
+			return
+		if who == "":
+			top.add_child(Ui.para("Pick somebody on the left. Search to find people who aren't here right now.", "text"))
+			return
+		var has := role_of(who)
+		var now: String = "Owner" if card().owners.any(func(o): return str(o.id) == who) else (str(role(str(has.role)).get("name", "")) if not has.is_empty() else "")
+		top.add_child(Ui.row([Ui.text(who_name, 18, null, true), Ui.text(now if now != "" else "No role", 13, "muted")]))
+		if now == "Owner":
+			top.add_child(Ui.para("The owner's role can't change."))
+			return
+		var f := HFlowContainer.new()
+		for r in card().roles:
+			var b := button(str(r.name), func():
+				w.ask("Make %s %s?" % [who_name, r.name], Ui.para("They can: %s." % words(r), "text"), "Give the role", func(): tell("!role %s %s %d" % [who, r.name, int(days.text)])), "main" if str(has.get("role", "")) == str(r.id) else "")
+			b.disabled = int(r.rank) >= int(card().get("power", 0))
+			f.add_child(b)
+		top.add_child(f)
+		var rest: Array = [Ui.text("Ends after"), days, Ui.text("days. 0 = never"), Ui.gap()]
+		if not has.is_empty():
+			rest.append(button("Take the role away", func(): w.ask("Take %s's role away?" % who_name, Ui.para("They go back to being a normal player.", "text"), "Take it away", func(): tell("!role %s none" % who), "red"), "red"))
+		top.add_child(Ui.row(rest))
+
+	func words(r: Dictionary) -> String:
+		var out: Array = []
+		for p in card().perms:
+			if r.perms.has(p[0]):
+				out.append(str(p[1]).to_lower())
+		return ", ".join(out) if not out.is_empty() else "nothing yet"
+
+	func draw_staff() -> void:
+		clear(staff)
+		var all: Array = card().get("who", []).duplicate()
+		all.sort_custom(func(a, b): return int(role(str(a.role)).get("rank", 0)) > int(role(str(b.role)).get("rank", 0)))
+		for o in card().get("owners", []):
+			staff.add_child(Ui.row([Ui.wide(Ui.text(str(o.n), 13, null, true)), Ui.text("Owner", 13, "gold", true)]))
+		for x in all:
+			var r := role(str(x.role))
+			var tag := Ui.text(str(r.get("name", x.role)), 13, null, true)
+			tag.custom_minimum_size.x = 100
+			staff.add_child(Ui.row([Ui.wide(button(str(x.n) + ("   here now" if x.on else ""), func():
+				who = str(x.id)
+				who_name = str(x.n)
+				fill()
+				draw_top())), dot(str(r.get("color", "c0c0c0"))), tag, Ui.text("until " + day(int(x.until)) if int(x.until) > 0 else "since " + day(int(x.at)), 12, "muted"), Ui.text("by %s" % x.by, 12, "muted")]))
+		if all.is_empty() and not card().is_empty():
+			staff.add_child(Ui.para("Nobody else yet."))
+
+	func dot(c: String) -> Control:
+		var k := ColorRect.new()
+		k.color = Color(c)
+		k.custom_minimum_size = Vector2(10, 10)
+		k.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		return k
+
+	func draw_what() -> void:
+		clear(what)
+		var roles: Array = card().get("roles", [])
+		if roles.is_empty():
+			return
+		at = clampi(at, 0, roles.size() - 1)
+		var r: Dictionary = roles[at]
+		var strip: Array = [choice(roles.map(func(x): return str(x.name)), at, func(i):
+			at = i
+			draw_what(), 170), Ui.gap()]
+		if boss():
+			var fresh := field("New role's name", 150)
+			strip.append_array([fresh, button("Make it", func():
+				if fresh.text.strip_edges() != "":
+					at = roles.size()
+					tell("!rolenew " + fresh.text.strip_edges()), "go")])
+		what.add_child(Ui.row(strip))
+		var g := GridContainer.new()
+		g.columns = 2
+		g.add_theme_constant_override("h_separation", 18)
+		for p in card().perms:
+			var c := check(str(p[1]), r.perms.has(p[0]), func(v): tell("!roleedit %s %s%s" % [r.id, "+" if v else "-", p[0]]), str(p[2]))
+			c.disabled = not boss()
+			g.add_child(Ui.wide(c))
+		what.add_child(g)
+		if not boss():
+			what.add_child(Ui.para("Only the owner can change what a role does."))
+			return
+		var called := field("", 130, str(r.name))
+		var rank := field("", 46, str(int(r.rank)))
+		var tint := Swatch.new()
+		tint.color = Color(str(r.color))
+		tint.edit_alpha = false
+		tint.custom_minimum_size = Vector2(46, 26)
+		hinted(rank, "1 to 99. People can only act on, and give roles to, those with a lower rank. 80 and up counts as a full admin.")
+		what.add_child(Ui.row([Ui.text("Name"), called, Ui.text("Rank"), rank, Ui.text("Colour"), tint, button("Save", func():
+			if called.text != str(r.name):
+				m.send("!roleedit %s name %s" % [r.id, called.text])
+			await get_tree().create_timer(0.25).timeout
+			if rank.text != str(int(r.rank)):
+				m.send("!roleedit %s rank %s" % [r.id, rank.text])
+			await get_tree().create_timer(0.25).timeout
+			tell("!roleedit %s color %s" % [r.id, tint.color.to_html(false)]), "main"), Ui.gap(), button("Delete role", func(): w.ask("Delete the %s role?" % r.name, Ui.para("Everyone who has it goes back to being a normal player.", "text"), "Delete it", func(): tell("!roledel " + str(r.id)), "red"), "red")]))
+
+	func refresh(topic: String) -> void:
+		super(topic)
+		if topic == "roles":
+			draw_all()
+
+class VipsPage extends FindPage:
+	const TIERS := ["VIP", "VIP+", "VIP++"]
+	var top: VBoxContainer
+	var list: VBoxContainer
+	var perks: VBoxContainer
+	var log: VBoxContainer
+	var days: LineEdit
+	var tier := 0
+
+	func build() -> void:
+		var two := HBoxContainer.new()
+		two.add_theme_constant_override("separation", 10)
+		add_child(Ui.tall(two))
+		left_side(two)
+		var right := VBoxContainer.new()
+		right.add_theme_constant_override("separation", 10)
+		two.add_child(Ui.scroll(right))
+		days = field("Days", 60, "30")
+		top = Ui.panel("Give VIP", right)
+		list = Ui.panel("VIP members", right)
+		perks = Ui.panel("What each tier gets", right)
+		log = Ui.panel("What was given", right)
+		m.wj("vips")
+		draw_top()
+		draw_rest()
+
+	func picked() -> void:
+		draw_top()
+
+	func tell(command: String) -> void:
+		m.run(command)
+		later("vips")
+
+	func draw_top() -> void:
+		if days.get_parent() != null:
+			days.get_parent().remove_child(days)
+		clear(top)
+		if who == "":
+			top.add_child(Ui.para("Pick somebody on the left. Search to find people who aren't here right now.", "text"))
+			return
+		var has: Array = m.data.get("vips", {}).get("list", []).filter(func(v): return str(v.id) == who)
+		var now := "No VIP"
+		if not has.is_empty():
+			var bits: Array = []
+			for t in 3:
+				if int(has[0].ends[t]) > Time.get_unix_time_from_system():
+					bits.append("%s until %s" % [TIERS[t], day(int(has[0].ends[t]))])
+			now = ", then ".join(bits.duplicate()) if bits.size() < 2 else ", ".join(bits)
+		top.add_child(Ui.row([Ui.text(who_name, 18, null, true), Ui.text(now, 13, "muted")]))
+		var t: Array = []
+		for i in 3:
+			t.append(button(TIERS[i], func():
+				tier = i
+				draw_top(), "main" if tier == i else ""))
+		t.append(Ui.text("for"))
+		t.append(days)
+		t.append(Ui.text("days"))
+		for n in [7, 30, 90, 365]:
+			t.append(button(str(n), func(): days.text = str(n)))
+		top.add_child(Ui.row(t))
+		top.add_child(Ui.row([button("Add these days", func(): give("!vipgrant"), "go", "On top of what they have already."), button("Replace what I gave", func(): give("!vipset"), "", "Forgets what was given before and starts from today. Ko-fi isn't touched."), Ui.gap(), button("Remove VIP", func(): w.ask("Remove VIP from %s?" % who_name, Ui.para("VIP they paid for on Ko-fi stays. The web panel can end that.", "text"), "Remove it", func(): tell("!vipremove " + who), "red"), "red")]))
+
+	func give(command: String) -> void:
+		if not days.text.is_valid_int() or int(days.text) < 1 or int(days.text) > 3650:
+			w.toast("Type a number of days, from 1 to 3650.")
+			return
+		tell("%s %s %s %s" % [command, who, TIERS[tier], days.text])
+
+	func draw_rest() -> void:
+		var d: Dictionary = m.data.get("vips", {})
+		clear(list)
+		if d.is_empty():
+			list.add_child(Ui.para("Asking the server..."))
+			return
+		for v in d.list:
+			var left := ceili((int(v.until) - Time.get_unix_time_from_system()) / 86400.0)
+			var from: String = "Ko-fi" + (" and given" if v.given else "") if v.kofi else "given"
+			var tag := Ui.text(TIERS[int(v.tier) - 1], 13, "gold", true)
+			tag.custom_minimum_size.x = 52
+			list.add_child(Ui.row([Ui.wide(button(str(v.n) + ("   here now" if v.on else ""), func():
+				who = str(v.id)
+				who_name = str(v.n)
+				fill()
+				draw_top())), tag, Ui.text("%d days left" % left, 13, "bad" if left <= 3 else "text"), Ui.text(from, 12, "muted")]))
+		if d.list.is_empty():
+			list.add_child(Ui.para("Nobody has VIP right now."))
+		clear(perks)
+		var g := GridContainer.new()
+		g.columns = 4
+		g.add_theme_constant_override("h_separation", 26)
+		for h in ["", "VIP", "VIP+", "VIP++"]:
+			g.add_child(Ui.text(h, 13, null, true))
+		for p in d.perks:
+			var name_it := Ui.text(str(p[1]))
+			hinted(name_it, str(p[6]))
+			name_it.mouse_filter = Control.MOUSE_FILTER_PASS
+			g.add_child(name_it)
+			for i in 3:
+				g.add_child(Ui.text("-" if int(p[2 + i]) == 0 else ["", "Yes", "In their own words"][mini(int(p[2 + i]), 2)] if p[0] == "hello" else "%s%s" % [Ui.commas(int(p[2 + i])), "%" if p[5] == "%" else (" " + str(p[5]) if str(p[5]) != "" else "")]))
+		perks.add_child(g)
+		perks.add_child(Ui.para("The owner can change these in the web panel, under VIP members."))
+		clear(log)
+		var past: Array = d.log.duplicate()
+		past.reverse()
+		for e in past:
+			log.add_child(Ui.row([Ui.text(day(int(e.t)), 12, "muted"), Ui.text(str(e.n), 13, null, true), Ui.wide(Ui.text(str(e.x))), Ui.text("by %s" % e.by, 12, "muted")]))
+		if past.is_empty():
+			log.add_child(Ui.para("Nothing yet."))
+
+	func refresh(topic: String) -> void:
+		super(topic)
+		if topic == "vips":
+			draw_top()
+			draw_rest()
+
+class LooksPage extends FindPage:
+	const FROM := {"yours": "Yours", "shop": "Shop", "vip": "VIP", "given": "By hand", "earned": "Earned"}
+	var colours := false
+	var only := 0
+	var list: VBoxContainer
+	var edit: VBoxContainer
+	var open := {}
+	var strip: HBoxContainer
+
+	func build() -> void:
+		var two := HBoxContainer.new()
+		two.add_theme_constant_override("separation", 10)
+		add_child(Ui.tall(two))
+		left_side(two)
+		var right := Ui.wide(VBoxContainer.new())
+		right.add_theme_constant_override("separation", 10)
+		two.add_child(right)
+		edit = Ui.panel("Make a new one", right)
+		var p := Ui.panel("All of them", right, true)
+		strip = Ui.row([])
+		p.add_child(strip)
+		list = VBoxContainer.new()
+		list.add_theme_constant_override("separation", 2)
+		p.add_child(Ui.scroll(list))
+		m.wj("looks")
+		draw_all()
+
+	func picked() -> void:
+		draw_edit()
+
+	func tell(command: String) -> void:
+		m.run(command)
+		later("looks")
+
+	func draw_all() -> void:
+		draw_edit()
+		draw_list()
+
+	func draw_list() -> void:
+		clear(strip)
+		for x in [["Titles", false], ["Colours", true]]:
+			strip.add_child(button(x[0], func():
+				colours = x[1]
+				open = {}
+				draw_all(), "main" if colours == x[1] else ""))
+		strip.add_child(Ui.gap())
+		strip.add_child(choice(["Show all", "Only yours", "Only worn"], only, func(i):
+			only = i
+			draw_list(), 130))
+		clear(list)
+		var all: Array = m.data.get("looks", {}).get("colours" if colours else "titles", [])
+		if m.data.get("looks", {}).is_empty():
+			list.add_child(Ui.para("Asking the server..."))
+		for x in all:
+			if only == 1 and x.from != "yours" or only == 2 and int(x.on) == 0:
+				continue
+			var cost: String = Ui.commas(int(x.price)) + " coins" if int(x.price) > 0 else ("free for %s" % ["", "VIP", "VIP+", "VIP++"][int(x.tier)] if int(x.tier) > 0 else "")
+			var b := button("" if colours else str(x.t), func():
+				open = x
+				draw_all(), "main" if str(open.get("id", "")) == str(x.id) else "")
+			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			if colours:
+				var l := NameLabel.make(m, str(x.get("n", x.id)).capitalize(), str(x.s), 13)
+				l.label_settings.font_color = Color.WHITE
+				var back := Ui.night(l)
+				back.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+				back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				b.custom_minimum_size.y = 34
+				b.add_child(back)
+			var bits: Array = [Ui.wide(b)]
+			for y in [[FROM.get(x.from, ""), 54], [cost, 104], ["%d have it" % int(x.own), 74], ["%d wearing" % int(x.on), 74]]:
+				var l2 := Ui.text(str(y[0]), 12, "muted")
+				l2.custom_minimum_size.x = y[1]
+				bits.append(l2)
+			list.add_child(Ui.row(bits))
+
+	func draw_edit() -> void:
+		clear(edit)
+		var mine: bool = open.get("from", "") == "yours"
+		if not open.is_empty():
+			var name_it: String = str(open.get("n", open.get("t", "")))
+			var kind := "colour" if colours else "title"
+			var acts: Array = [Ui.text(name_it.capitalize() if colours else name_it, 16, null, true), Ui.gap()]
+			if who != "":
+				acts.append(button("Give it to %s" % who_name, func(): tell("!give%s %s %s" % [kind, who, open.id]), "go"))
+				acts.append(button("Take it", func(): tell("!take%s %s %s" % [kind, who, open.id])))
+			else:
+				acts.append(Ui.text("Pick a player on the left to give it to.", 12, "muted"))
+			acts.append(button("Who has it?", func(): tell("!whohas " + str(open.id))))
+			acts.append(button("Make a new one", func():
+				open = {}
+				draw_all()))
+			edit.add_child(Ui.row(acts))
+			if not mine:
+				return
+		var words := field("Its name" if colours else "The title, up to 20 letters", 190, str(open.get("n", open.get("t", ""))) if mine else "")
+		words.max_length = 20
+		var price := field("0", 74, str(int(open.get("price", 0))) if mine else "0")
+		hinted(price, "0 = not in the shop.")
+		var free := choice(["Nobody", "VIP and up", "VIP+ and up", "VIP++"], int(open.get("tier", 0)) if mine else 0, func(_i): pass, 116)
+		var spec := field("ff8800, rainbow, cycle:ff0000,0000ff, glow strobe:ff0000,0000ff", 0, str(open.get("s", "")) if mine else "")
+		if colours:
+			var show_it := NameLabel.make(m, "Your name here", str(open.get("s", "")) if mine else "", 20)
+			show_it.label_settings.font_color = Color.WHITE
+			spec.text_changed.connect(func(v):
+				show_it.label_settings.font_color = Color.WHITE
+				show_it.spec = v.strip_edges() if m._has_spec(v.strip_edges()) else "")
+			edit.add_child(Ui.row([maker_bits(spec), Ui.wide(spec), Ui.night(show_it)]))
+		var acts: Array = [words, Ui.text("Price"), price, Ui.text("Free for"), free, Ui.gap(), button("Save" if mine else "Make it", func():
+			if words.text.strip_edges() == "":
+				w.toast("Give it a name first.")
+				return
+			var tail := " | %d | %d%s" % [int(price.text), free.selected, " | " + str(open.id) if mine else ""]
+			tell(("!newcolour %s | %s" % [words.text, spec.text] if colours else "!newtitle " + words.text) + tail), "go")]
+		if mine:
+			acts.append(button("Delete", func(): w.ask("Delete this for good?", Ui.para("%d players have it. It comes off anyone wearing it." % int(open.own), "text"), "Delete it", func():
+				tell(("!delcolour " if colours else "!deltitle ") + str(open.id))
+				open = {}, "red"), "red"))
+		edit.add_child(Ui.row(acts))
+
+	func maker_bits(spec: LineEdit) -> Control:
+		var a := Swatch.new()
+		var b := Swatch.new()
+		a.color = Color("ff8019")
+		b.color = Color("3366ff")
+		var style: Drop = choice(["One", "Rainbow", "Fade", "Flash"], 0, func(_i): pass, 84)
+		var put := func(_x = null):
+			var one: String = a.color.to_html(false)
+			spec.text = [one, "rainbow", "cycle:%s,%s" % [one, b.color.to_html(false)], "strobe:%s,%s" % [one, b.color.to_html(false)]][style.selected]
+			spec.text_changed.emit(spec.text)
+		style.item_selected.connect(put)
+		for s in [a, b]:
+			s.edit_alpha = false
+			s.custom_minimum_size = Vector2(40, 26)
+			s.color_changed.connect(put)
+		return Ui.row([style, a, b], 4)
+
+	func refresh(topic: String) -> void:
+		super(topic)
+		if topic == "looks":
+			if not open.is_empty():
+				var again: Array = m.data.looks["colours" if colours else "titles"].filter(func(x): return x.id == open.id)
+				open = again[0] if not again.is_empty() else {}
+			draw_all()
+
 class Host extends Node:
 	const ONE_TEAM := ["ARENA", "UNDERCOVER", "FREEPLAY"]
 	const PHASES := ["Waiting room", "Starting", "Setup", "Round on", "Round over", "Match over"]
@@ -6235,13 +6548,13 @@ class Host extends Node:
 		"tk_limit": 0, "welcome": "", "repeat": "", "repeat_min": 10,
 		"keep": false, "name": "", "limit": 0, "type": 2}
 	var m
-	var log: Array = []           # newest last: {"t", "k", "an", "bn", "x"}
-	var out := {}                 # player -> [when they can come back, name]
-	var strikes := {}             # player -> team kills in this lobby
-	var since := {}               # player -> when they arrived
+	var log: Array = []
+	var out := {}
+	var strikes := {}
+	var since := {}
 	var countdown := -1.0
 	var rounds := 0
-	var up_next: Array = []       # [level, mode] the lobby loads next
+	var up_next: Array = []
 	var _lobby := 0
 	var _wait := 0.0
 	var _phase := -1
@@ -6275,12 +6588,10 @@ class Host extends Node:
 		if id == 0 or Globals.get_player_by_id(id) != null:
 			Globals.send_system_message(id, t)
 
-	# You're in the round yourself, so who has died stays a mystery to you as well.
 	func playing() -> bool:
 		var g = gm()
 		return g != null and int(g.current_phase) in [2, 3] and m.tools.body_of(Network.steam_id) != null
 
-	# Whether to say nothing about who is dead: also when there's no round to be dead in.
 	func quiet() -> bool:
 		var g = gm()
 		return playing() or g == null or not int(g.current_phase) in [2, 3]
@@ -6289,8 +6600,6 @@ class Host extends Node:
 		log.append({"t": int(Time.get_unix_time_from_system()), "k": kind, "an": a, "bn": b, "x": x})
 		if log.size() > 500:
 			log = log.slice(-400)
-
-	# --- Every second ---
 
 	func _process(delta: float) -> void:
 		if Globals.main == null or not m.hosting():
@@ -6362,7 +6671,6 @@ class Host extends Node:
 				if str(of("welcome")) != "":
 					say(str(of("welcome")).replace("{name}", name_of(id)), id)
 
-	# Lines of chat that reach you. Nothing you couldn't already read.
 	func _listen() -> void:
 		var me = Globals.get_player_by_id(Network.steam_id)
 		if me == null or me.comms_center == null or me.comms_center.system_messages_vbox == null or me.comms_center.system_messages_vbox == _chat:
@@ -6375,7 +6683,6 @@ class Host extends Node:
 			if hit != null:
 				note("chat", hit.get_string(1), "", hit.get_string(2)))
 
-	# Keeps out anyone who is out for a while.
 	func _gate() -> void:
 		for id in out.keys():
 			if Time.get_ticks_msec() > int(out[id][0]):
@@ -6386,7 +6693,7 @@ class Host extends Node:
 				Network.send(0, Network, "RPC_deny_entry", [id])
 
 	func _on_killed(human) -> void:
-		if not m.hosting() or gm() == null or int(gm().current_phase) != 3 or human.id <= 0:
+		if not m.hosting() or gm() == null or int(gm().current_phase) != 3 or human.id <= 0 or human.enable_brainless:
 			return
 		var by: int = human.death_contributors[-1] if human.death_contributors.size() > 0 else 0
 		if by <= 0 or by == human.id:
@@ -6407,8 +6714,6 @@ class Host extends Node:
 		else:
 			say("That was a teammate. %d more and you're out." % (most - int(strikes[by])), by)
 
-	# --- Rounds and maps ---
-
 	func mode_now() -> String:
 		var mode = Globals.main.lobby_menu.selected_gamemode
 		return str(mode.name).to_upper() if mode != null else ""
@@ -6417,7 +6722,6 @@ class Host extends Node:
 		var level = Globals.main.lobby_menu.selected_level
 		return str(level.name) if level != null else ""
 
-	# The maps a mode can be played on, the way the game's own list decides it.
 	func fits(level_idx: int, mode_idx: int) -> bool:
 		var l = Globals.level_references[level_idx]
 		var g = Globals.gamemode_references[mode_idx]
@@ -6426,7 +6730,6 @@ class Host extends Node:
 	func indexes(refs: Array) -> Array:
 		return range(refs.size()).filter(func(i): return refs[i] != null)
 
-	# Everything the lobby can go through by itself, in the order it will.
 	func _next() -> Array:
 		var modes: Array = of("modes")
 		var maps: Array = of("maps")
@@ -6460,7 +6763,6 @@ class Host extends Node:
 		if menu.in_level or Network.lobby_verified_members.is_empty():
 			return
 		if up_next.is_empty():
-			# After a match, or when it's switched on in the lobby screen with someone there.
 			if not bool(of("auto")) or _in_lobby < 6.0 or Network.lobby_verified_members.size() < 2:
 				return
 			up_next = _next()
@@ -6468,7 +6770,7 @@ class Host extends Node:
 				return
 			_order.pop_front()
 		if _loading > 0.0:
-			_loading -= 1.0      # it's on its way
+			_loading -= 1.0
 			return
 		if _in_lobby < 2.0 or not Network.are_all_members_confirmed():
 			return
@@ -6557,7 +6859,6 @@ class Host extends Node:
 				return "Back to the lobby."
 		return ""
 
-	# The clock runs on every player's own game, so all of them are told.
 	func add_time(sec: float) -> String:
 		var g = gm()
 		if g == null or not int(g.current_phase) in [2, 3] or g.round_timer.is_stopped():
@@ -6569,8 +6870,6 @@ class Host extends Node:
 				Network.send(id, g, "RPC_start_phase", [int(g.current_phase), left, 0.0])
 		note("map", "You", "", "set the clock to %d:%02d" % [int(left / 60.0), int(left) % 60])
 		return "%d:%02d left." % [int(left / 60.0), int(left) % 60]
-
-	# --- Teams ---
 
 	func move(id: int, team: int) -> String:
 		var g = gm()
@@ -6613,7 +6912,6 @@ class Host extends Node:
 				g.RPC_request_join_team(all[i], 1 if i % 2 == 0 else 2)
 			say("The teams have been mixed: %d v %d." % [ceili(all.size() / 2.0), int(all.size() / 2.0)])
 
-	# Puts someone back in the round, or starts them again with full health.
 	func respawn(id: int) -> String:
 		var g = gm()
 		if g == null or not int(g.current_phase) in [2, 3]:
@@ -6628,7 +6926,6 @@ class Host extends Node:
 		note("admin", "You", "", "brought back %s" % name_of(id))
 		return "%s is back in." % name_of(id)
 
-	# Their gear, a moment later, once the new body exists on their side.
 	func _dress(g, h, id: int) -> void:
 		await get_tree().create_timer(1.2).timeout
 		if not is_instance_valid(h) or not h.alive or not is_instance_valid(g):
@@ -6645,8 +6942,6 @@ class Host extends Node:
 				g.set_player_stat(id, "kit_index", randi() % g.loadouts.size())
 			g.distribute_kit(h)
 
-	# --- Keeping order ---
-
 	func warn(id: int, why: String) -> String:
 		var t := "WARNING from the host" + (": " + why if why != "" else ". Please play nicely.")
 		say(t, id)
@@ -6656,7 +6951,6 @@ class Host extends Node:
 		note("admin", "You", "", "warned %s" % name_of(id) + (": " + why if why != "" else ""))
 		return "Warned %s." % name_of(id)
 
-	# Out for some minutes. 0: they can come straight back.
 	func remove(id: int, minutes: int, by_you := true) -> String:
 		if id == Network.steam_id:
 			return "That's you."
@@ -6678,8 +6972,6 @@ class Host extends Node:
 		SaveSystem.save_settings()
 		out.erase(id)
 
-	# --- Items ---
-
 	func give(ids: Array, item: String) -> String:
 		var n := 0
 		for id in ids:
@@ -6689,13 +6981,10 @@ class Host extends Node:
 				n += 1
 		if n == 0:
 			return "Nobody there is alive right now."
-		# The game's own spawn menu does the same, so handing things out can't earn achievements.
 		if not Globals.achievements_disabled:
 			Globals.disable_achievements()
 		note("admin", "You", "", "gave %s to %s" % [item.replace("_", " "), name_of(ids[0]) if ids.size() == 1 else "%d players" % n])
 		return "Handed over." if n == 1 else "Given to %d players." % n
-
-	# --- The lobby itself ---
 
 	func lobby_name(t: String) -> void:
 		Network.set_lobby_name(t)
@@ -6713,9 +7002,6 @@ class Host extends Node:
 	func lobby_password(t: String) -> void:
 		Network.lobby_password = t
 		Steam.setLobbyData(Network.lobby_id, "password_protected", str(t != ""))
-
-
-# --- The pages ---
 
 class LobbyPage extends AdminPage:
 	var tiles: HBoxContainer
@@ -6809,7 +7095,6 @@ class LobbyPage extends AdminPage:
 			if b is Button:
 				b.disabled = g == null
 
-
 class MinePage extends AdminPage:
 	var head: Label
 	var about: Label
@@ -6870,7 +7155,6 @@ class MinePage extends AdminPage:
 		if id == Network.steam_id:
 			bits.append("That's you")
 		about.text = ". ".join(bits)
-
 
 class RoundsPage extends AdminPage:
 	var modes: Drop
@@ -6935,7 +7219,6 @@ class RoundsPage extends AdminPage:
 
 	func _process(_d: float) -> void:
 		pass
-
 
 class RunPage extends AdminPage:
 	var state: Label
@@ -7003,7 +7286,6 @@ class RunPage extends AdminPage:
 			t += "Next: %s on %s." % [str(Globals.gamemode_references[n[1]].name).capitalize(), Globals.level_references[n[0]].name]
 		state.text = t
 
-
 class GivePage extends AdminPage:
 	var grid: HFlowContainer
 	var made := {}
@@ -7048,7 +7330,6 @@ class GivePage extends AdminPage:
 				made[id].visible = t.strip_edges() == "" or str(id).replace("_", " ").containsn(t.strip_edges()))
 		r.add_child(Ui.para("Giving anything turns achievements off for everyone until the next map, as the game's own spawn menu does."))
 
-	# What can be picked up. Skips furniture and the parts of explosions.
 	func items() -> Array:
 		return Globals.object_list.keys().filter(func(k): return k != "box" and ResourceLoader.exists("res://assets/textures/item/inventory_icons/icon_%s_0.png" % k))
 
@@ -7061,7 +7342,6 @@ class GivePage extends AdminPage:
 			if g != null:
 				ids = g.get_all_player_ids(1) + g.get_all_player_ids(2) if who == "all" else g.get_all_player_ids(int(who))
 		w.toast(m.host.give(ids, id) if not ids.is_empty() else "Nobody is on a team yet.")
-
 
 class BansPage extends AdminPage:
 	var list: VBoxContainer
@@ -7088,7 +7368,6 @@ class BansPage extends AdminPage:
 				fill())]))
 		if bans.is_empty() and m.host.out.is_empty():
 			list.add_child(Ui.para("Nobody is banned."))
-
 
 class HostLogPage extends AdminPage:
 	const KINDS := [["all", "Everything"], ["kill", "Kills"], ["tk", "Team kills"], ["chat", "Chat"], ["join", "Joins"], ["admin", "What you did"]]
@@ -7135,3 +7414,631 @@ class HostLogPage extends AdminPage:
 			list.add_child(Ui.para("Nothing yet."))
 		for e in all.slice(0, 120):
 			list.add_child(LogPage.line(m, e))
+
+class Wild extends Node:
+	const FFA := ["ARENA", "UNDERCOVER", "FREEPLAY"]
+	const HEALTH := 2500.0
+	const KEEP := 85.0
+	const PUSH := 5.0
+	const THROW := 3.0
+	const MOST_GUARDS := 8
+	const WHAT := {"follow": "follow", "hunt": "hunt the other team", "stay": "hold where they are"}
+	var monsters := {}
+	var guards: Array = []
+	var orders := {}
+	var _lobby := 0
+	var _level = null
+	var _phase := -1
+	var _map := RID()
+	var _region := RID()
+	var _mesh: NavigationMesh = null
+	var _baking := false
+	var _seen_by := {}
+	var _tick := 0.0
+
+	func _exit_tree() -> void:
+		_drop_map()
+
+	func _gm():
+		var level = Globals.get_level() if Globals.main != null else null
+		return level.gamemode if level != null and is_instance_valid(level.gamemode) and Globals.main.lobby_menu.in_level else null
+
+	func _body(id: int):
+		var h = Globals.get_human_by_id(id)
+		return h if h != null and is_instance_valid(h) and h.alive else null
+
+	func _who(id: int) -> String:
+		return Steam.getFriendPersonaName(id)
+
+	func _tell(id: int, t: String) -> void:
+		if Globals.get_player_by_id(id) != null:
+			Globals.send_system_message(id, t)
+
+	func _no_achievements() -> void:
+		if not Globals.achievements_disabled:
+			Globals.disable_achievements()
+
+	func _ffa() -> bool:
+		var mode = Globals.main.lobby_menu.selected_gamemode
+		return mode != null and FFA.has(str(mode.name).to_upper())
+
+	func _clear() -> void:
+		monsters.clear()
+		guards.clear()
+		orders.clear()
+		_seen_by.clear()
+		_drop_map()
+
+	func _physics_process(delta: float) -> void:
+		if monsters.is_empty() and guards.is_empty() and not _map.is_valid():
+			return
+		if Globals.main == null or not Network.is_host or Network.lobby_id == 0 or _lobby != Network.lobby_id:
+			_clear()
+			return
+		var g = _gm()
+		if g == null or _level != Globals.get_level():
+			_clear()
+			return
+		var phase := int(g.current_phase)
+		if phase != _phase:
+			var was := _phase
+			_phase = phase
+			if not phase in [2, 3]:
+				if phase < 2:
+					for x in guards.duplicate():
+						_dismiss(x)
+					monsters.clear()
+			elif was == 2 and not guards.is_empty():
+				_bake()
+		_tick += delta
+		var beat := _tick >= 0.1
+		if beat:
+			_tick = 0.0
+			_monsters()
+		for id in monsters:
+			var body = _body(id)
+			if body != null and body == monsters[id].body:
+				_top_up(id, body, monsters[id], delta)
+		for x in guards.duplicate():
+			_guard(x, delta)
+
+	func _start(needs_round := true) -> String:
+		if not Network.is_host or Network.lobby_id == 0:
+			return "Only the host can do that."
+		var g = _gm()
+		if g == null:
+			return "Load a map first."
+		if needs_round and not int(g.current_phase) in [2, 3]:
+			return "Wait for the round to start."
+		if _lobby != Network.lobby_id or _level != Globals.get_level():
+			_clear()
+			_lobby = Network.lobby_id
+			_level = Globals.get_level()
+			_phase = int(g.current_phase)
+		return ""
+
+	func is_monster(id: int) -> bool:
+		return monsters.has(id)
+
+	func monster(id: int, on := true) -> String:
+		var no := _start()
+		if no != "":
+			return no
+		var h = _body(id)
+		if not on:
+			if not monsters.has(id):
+				return "%s isn't a monster." % _who(id)
+			monsters.erase(id)
+			if h != null and h.authority:
+				h.head.sever_resistance = 12.0
+			_tell(id, "You're back to normal.")
+			return "%s is back to normal. The mask stays on until their next life." % _who(id)
+		if h == null:
+			return "%s isn't alive right now." % _who(id)
+		if monsters.has(id):
+			return "%s is already a monster." % _who(id)
+		_no_achievements()
+		monsters[id] = {"left": HEALTH, "body": h, "trail": [], "held": {}, "warned": false}
+		if not h.has_gasmask:
+			Network.send(0, h, "RPC_equip_gasmask")
+		Network.send(0, h, "RPC_disarm")
+		_shield(h)
+		_tell(id, "You're a monster! Kick or punch people to send them flying. Hold left click with empty hands to grab, look where you want it and let go to throw.")
+		return "%s is a monster now." % _who(id)
+
+	func _shield(h) -> void:
+		if h.authority:
+			h.head.sever_resistance = 9999999.0
+		Network.send(0, h.head, "RPC_take_damage", [-60.0, HumanBone.DAMAGETYPE.GAS, "", 1])
+		Network.send(0, h.head, "RPC_take_damage", [-20.0, HumanBone.DAMAGETYPE.BRUISE, "", 1])
+
+	func _monsters() -> void:
+		for id in monsters.keys():
+			var x: Dictionary = monsters[id]
+			var h = _body(id)
+			if h == null or h != x.body:
+				monsters.erase(id)
+				continue
+			_push(h, x)
+			_throw(id, h, x)
+		if monsters.is_empty():
+			_seen_by.clear()
+			return
+		for o in Globals.get_all_humans():
+			if not is_instance_valid(o):
+				continue
+			var n: int = o.death_contributors.size()
+			var was: int = _seen_by.get(o.get_instance_id(), n)
+			_seen_by[o.get_instance_id()] = n
+			if n > was:
+				var by: int = o.death_contributors[-1]
+				if monsters.has(by) and by != o.id:
+					_smash(by, o)
+
+	func _top_up(id: int, h, x: Dictionary, delta: float) -> void:
+		x.wait = float(x.get("wait", 0.0)) - delta
+		if h.protected or x.wait > 0.0 and (h.blood >= KEEP or not h.authority):
+			return
+		if x.left <= 0.0:
+			if not x.warned:
+				x.warned = true
+				_tell(id, "You're nearly finished: the next hits will hurt like anyone else's.")
+			return
+		var hurt: float = 100.0 - float(h.blood)
+		var hit: bool = hurt > 1.0 or h.head.skin_health < 1.0
+		if not hit and x.get("calm", 0.0) < 2.0:
+			x.calm = float(x.get("calm", 0.0)) + delta
+			return
+		x.calm = 0.0
+		x.wait = 0.3 if h.blood >= KEEP else 0.15
+		_shield(h)
+		if h.blood < KEEP:
+			var give := minf(hurt, x.left)
+			x.left -= give
+			var part = h.midsection
+			var each: float = part.blood_multiplier / part.damage_resistance * 0.4 * (0.5 if h.is_vip else 1.0)
+			Network.send(0, part, "RPC_take_damage", [-give / maxf(each, 0.01), HumanBone.DAMAGETYPE.BRUISE, "", 2])
+		if h.authority:
+			h.consciousness = maxf(h.consciousness, 0.9)
+
+	func _push(h, x: Dictionary) -> void:
+		x.trail.append(h.hips.global_position)
+		if x.trail.size() > 6:
+			x.trail.pop_front()
+		if x.trail.size() < 4:
+			return
+		var v: Vector3 = (x.trail[-1] - x.trail[0]) / (0.1 * (x.trail.size() - 1))
+		v.y = 0.0
+		if h.is_ragdoll or h.is_stunned or v.length() < 1.6 or v.length() > 7.0:
+			return
+		Network.send(h.id, h, "RPC_apply_velocity", [v.normalized() * PUSH])
+
+	func _look(h) -> Vector3:
+		return h.eyespoint.global_transform.basis.z.normalized()
+
+	func _smash(id: int, o) -> void:
+		var h = _body(id)
+		if h == null or h.hips.global_position.distance_to(o.hips.global_position) > 3.5:
+			return
+		if h.armR_manager.attached_item is Weapon or h.armL_manager.attached_item is Weapon:
+			return
+		var way: Vector3 = _look(h)
+		way.y = 0.0
+		_launch(o, way.normalized() * 11.0 + Vector3.UP * 6.0)
+		if o.alive:
+			var p = Globals.get_player_by_id(id)
+			Network.send(0, o.midsection, "RPC_take_damage", [14.0, HumanBone.DAMAGETYPE.BRUISE, str(p.get_path()) if p != null else "", 2])
+			_seen_by[o.get_instance_id()] = o.death_contributors.size()
+
+	func _launch(o, v: Vector3) -> void:
+		if o.alive:
+			Network.send(0, o, "RPC_toggle_ragdoll", [true])
+			Network.send(0, o, "RPC_stun", [1.2])
+		Network.send(0, o, "RPC_apply_velocity", [v * THROW])
+
+	func _throw(id: int, h, x: Dictionary) -> void:
+		for side in ["L", "R"]:
+			var now = h.get("grabbed_object_" + side)
+			var had = x.held.get(side)
+			if is_instance_valid(now) and (now is HumanBone or now is PhysicsObject):
+				if had == null or had.thing != now:
+					x.held[side] = {"thing": now, "t": 0.0}
+				else:
+					had.t += 0.1
+				if now is HumanBone and now.human.alive and Engine.get_physics_frames() % 3 == 0:
+					Network.send(0, now.human, "RPC_stun", [0.6])
+				continue
+			if had == null:
+				continue
+			x.held.erase(side)
+			var thing = had.thing
+			if had.t < 0.2 or not is_instance_valid(thing) or thing.global_position.distance_to(h.hips.global_position) > 3.5:
+				continue
+			if x.held.values().any(func(e): return is_instance_valid(e.thing) and (e.thing == thing or thing is HumanBone and e.thing is HumanBone and e.thing.human == thing.human)):
+				continue
+			var way: Vector3 = _look(h)
+			var v := way * 15.0 + Vector3.UP * 4.0
+			if thing is HumanBone:
+				if thing.human == h:
+					continue
+				_launch(thing.human, v)
+				if thing.human.alive:
+					var p = Globals.get_player_by_id(id)
+					Network.send(0, thing, "RPC_take_damage", [8.0, HumanBone.DAMAGETYPE.BRUISE, str(p.get_path()) if p != null else "", 2])
+					_seen_by[thing.human.get_instance_id()] = thing.human.death_contributors.size()
+			elif thing.id != "door_body":
+				Network.send(0, thing, "RPC_remote_apply_impulse", [v * thing.mass * 0.9, Vector3.ZERO])
+
+	func rocket(id: int) -> String:
+		var no := _start(false)
+		if no != "":
+			return no
+		var h = _body(id)
+		if h == null:
+			return "%s isn't alive right now." % _who(id)
+		_no_achievements()
+		var way: Vector3 = _look(h)
+		way.y = 0.0
+		Globals.spawn_object("rpg", id, h.midsection.global_position + way.normalized() * 0.9 + Vector3.UP * 0.3)
+		return "One rocket launcher, in front of %s." % ("you" if id == Network.steam_id else _who(id))
+
+	func guards_of(id: int) -> Array:
+		return guards.filter(func(x): return x.owner == id)
+
+	func order(id: int, what: String) -> String:
+		if not WHAT.has(what):
+			return "They can follow, hunt or stay."
+		orders[id] = what
+		for x in guards_of(id):
+			x.do = what
+			x.post = x.h.hips.global_position if is_instance_valid(x.h) else Vector3.ZERO
+			x.path = PackedVector3Array()
+		return "Your bodyguards %s." % WHAT[what] if not guards_of(id).is_empty() else "You have no bodyguards yet. The next ones will %s." % WHAT[what]
+
+	func send_away(id: int) -> String:
+		var mine := guards_of(id)
+		for x in mine:
+			_dismiss(x)
+		return "%d bodyguard%s sent home." % [mine.size(), "" if mine.size() == 1 else "s"]
+
+	func hire(id: int, n := 1) -> String:
+		var no := _start()
+		if no != "":
+			return no
+		var h = _body(id)
+		if h == null:
+			return "You need to be alive for that." if id == Network.steam_id else "%s isn't alive right now." % _who(id)
+		n = clampi(n, 0, MOST_GUARDS - guards.size())
+		if n == 0:
+			return "There can be %d bodyguards at a time." % MOST_GUARDS
+		_no_achievements()
+		if not _map.is_valid():
+			_bake()
+		for i in n:
+			_spawn(id, h, i, n)
+		return "%d bodyguard%s on your side." % [n, "" if n == 1 else "s"]
+
+	func _spawn(id: int, owner, i: int, n: int) -> void:
+		var h = Globals.spawn_human(0, owner.team)
+		if h == null:
+			return
+		h.enable_brainless = true
+		Network.send(0, h, "RPC_setup", [false, false, false, false, true])
+		var spot := _free_spot(owner, i, n)
+		Network.send(0, h, "RPC_teleport_to", [spot, owner.rotation_core.global_rotation])
+		var x := {"h": h, "gun": null, "mag": null, "owner": id, "do": orders.get(id, "follow"), "post": spot, "path": PackedVector3Array(), "goal": Vector3.INF,
+			"repath": randf_range(0.0, 0.4), "look": randf_range(0.0, 0.3), "foe": null, "sees": false, "aimed": 0.0, "shot": 0.0, "reload": 0.0, "stuck": 0.0, "last": spot, "slot": i}
+		guards.append(x)
+		get_tree().create_timer(0.8).timeout.connect(func():
+			if is_instance_valid(h) and h.alive and guards.has(x):
+				_arm(x))
+
+	func _free_spot(owner, i: int, n: int) -> Vector3:
+		var at: Vector3 = owner.midsection.global_position
+		var space = owner.get_world_3d().direct_space_state
+		var best := at
+		for k in 12:
+			var way: Vector3 = Vector3(0, 0, 1).rotated(Vector3.UP, TAU * (float(i) / maxi(n, 1) + k / 12.0))
+			var q := PhysicsRayQueryParameters3D.create(at, at + way * 1.7, 1)
+			if space.intersect_ray(q).is_empty():
+				return at + way * 1.3
+			best = at
+		return best
+
+	func _arm(x: Dictionary) -> void:
+		var h = x.h
+		var gun = Globals.spawn_object("tt", h.id, h.armR_manager.hand.global_position)
+		if gun == null:
+			return
+		x.gun = gun
+		Network.send(0, gun, "RPC_attach", [h.armR_manager.hand.get_path(), h.armR_manager.get_path()])
+		_load(x)
+
+	func _load(x: Dictionary) -> void:
+		if not is_instance_valid(x.gun):
+			return
+		if is_instance_valid(x.mag):
+			_drop(x.mag, 4.0)
+		var mag = Globals.spawn_object("magazine_tt", x.h.id, x.gun.magazine_point.global_position)
+		x.mag = mag
+		x.rounds = 8
+		if mag != null:
+			Network.send(0, mag, "RPC_attach", [x.gun.magazine_point.get_path(), x.gun.get_path()])
+			Network.send(0, x.gun.weapon_mag_in, "RPC_play_networked", [])
+
+	func _drop(thing, after: float) -> void:
+		if not is_instance_valid(thing):
+			return
+		Network.send(0, thing, "RPC_detach", [])
+		var ref := weakref(thing)
+		get_tree().create_timer(after, true, false, true).timeout.connect(func():
+			var item = ref.get_ref()
+			if is_instance_valid(item) and item.is_inside_tree() and not item.is_attached:
+				Globals.remove_object(item))
+
+	func _dismiss(x: Dictionary) -> void:
+		guards.erase(x)
+		_drop(x.mag, 0.5)
+		_drop(x.gun, 0.5)
+		var h = x.h
+		if not is_instance_valid(h):
+			return
+		h.input_dir = Vector3.ZERO
+		var ref := weakref(h)
+		get_tree().create_timer(0.3, true, false, true).timeout.connect(func():
+			var gone = ref.get_ref()
+			if is_instance_valid(gone) and gone.is_inside_tree():
+				Globals.remove_human(gone))
+
+	func _guard(x: Dictionary, delta: float) -> void:
+		var h = x.h
+		if not is_instance_valid(h):
+			guards.erase(x)
+			return
+		if not h.alive:
+			guards.erase(x)
+			return
+		if not Network.lobby_verified_members.has(x.owner):
+			_dismiss(x)
+			return
+		var owner = _body(x.owner)
+		x.look -= delta
+		if x.look <= 0.0:
+			x.look = 0.25
+			if not _ffa() and not Globals.get_all_humans().any(func(o): return o.alive and o.team == h.team and o.player != null) or _ffa() and owner == null:
+				Network.send(0, h, "RPC_kill")
+				return
+			_watch(x, owner)
+		if h.is_ragdoll or h.is_stunned:
+			h.input_dir = Vector3.ZERO
+			x.down = float(x.get("down", 0.0)) + delta
+			if x.down > 6.0 and h.consciousness > 0.3:
+				_set_down(x, h.hips.global_position)
+			return
+		x.down = 0.0
+		_aim(x, owner, delta)
+		_walk(x, owner, delta)
+
+	func _foe(h, o, owner_id: int) -> bool:
+		if o == h or not is_instance_valid(o) or not o.alive or o.is_arrested or o.is_hostage or o.id == owner_id or o.protected:
+			return false
+		if guards.any(func(y): return y.h == o and y.owner == owner_id):
+			return false
+		return true if _ffa() else o.team != h.team and o.team in [1, 2]
+
+	func _watch(x: Dictionary, owner) -> void:
+		var h = x.h
+		var seen = null
+		var near = null
+		var d1 := 45.0
+		var d2 := INF
+		for o in Globals.get_all_humans():
+			if not _foe(h, o, x.owner):
+				continue
+			var d: float = o.hips.global_position.distance_to(h.hips.global_position)
+			if d < d2:
+				d2 = d
+				near = o
+			if d < d1 and _clear_shot(h, o):
+				d1 = d
+				seen = o
+		if seen != null and seen != x.foe:
+			x.aimed = 0.0
+		x.sees = seen != null
+		x.foe = seen if seen != null else near
+
+	func _clear_shot(h, o) -> bool:
+		var space = h.get_world_3d().direct_space_state
+		var from: Vector3 = h.eyespoint.global_position
+		var skip: Array[RID] = []
+		for b in h.bones.get_children():
+			skip.append(b.get_rid())
+		for part in [o.midsection, o.head]:
+			var mine := skip.duplicate()
+			for i in 5:
+				var q := PhysicsRayQueryParameters3D.create(from, part.global_position, 0xFFFFFFFF & ~((1 << 15) | (1 << 16)))
+				q.exclude = mine
+				var hit: Dictionary = space.intersect_ray(q)
+				if hit.is_empty():
+					return true
+				if hit.collider is HumanBone:
+					if hit.collider.human == o:
+						return true
+					break
+				if hit.collider is Item:
+					mine.append(hit.rid)
+					continue
+				break
+		return false
+
+	func _turn(h, to: Vector3, delta: float, speed: float) -> void:
+		var way: Vector3 = to - h.pivot.global_position
+		if way.length() < 0.05:
+			return
+		var flat := Vector2(way.x, way.z).length()
+		h.pivot.global_rotation.y = lerp_angle(h.pivot.global_rotation.y, atan2(way.x, way.z), clampf(delta * speed, 0.0, 1.0))
+		h.pivot.global_rotation.x = lerp_angle(h.pivot.global_rotation.x, clampf(-atan2(way.y, flat), -1.2, 1.2), clampf(delta * speed, 0.0, 1.0))
+		h.torso_bend = h.pivot.rotation.x / 4.0
+
+	func _aim(x: Dictionary, _owner, delta: float) -> void:
+		var h = x.h
+		x.shot -= delta
+		if x.reload > 0.0:
+			x.reload -= delta
+			if x.reload <= 0.0:
+				_load(x)
+		if not x.sees or not is_instance_valid(x.foe) or not x.foe.alive:
+			x.aimed = 0.0
+			return
+		var spot: Vector3 = x.foe.midsection.global_position
+		_turn(h, spot, delta, 9.0)
+		x.aimed += delta
+		var gun = x.gun
+		if x.aimed < 0.7 or x.shot > 0.0 or x.reload > 0.0 or not is_instance_valid(gun) or gun.anchor_master != h.armR_manager or _phase != 3:
+			return
+		var barrel: Vector3 = gun.muzzle_point.global_position
+		var way: Vector3 = (spot - barrel).normalized()
+		if gun.shooter.global_transform.basis.y.normalized().dot(way) < 0.9 or not _clear_shot(h, x.foe):
+			return
+		x.shot = randf_range(0.35, 0.7)
+		var off := deg_to_rad(2.6)
+		way = way.rotated(Vector3.UP, randf_range(-off, off)).rotated(gun.shooter.global_transform.basis.x.normalized(), randf_range(-off, off))
+		var boss = Globals.get_player_by_id(x.owner) if Globals.get_human_by_id(x.owner) != null else null
+		Globals.spawn_bullet(gun.bullet_type, barrel, way * gun.bullet_velocity, gun.bullet_damage_multiplier, boss, gun)
+		Network.send(-1, gun, "RPC_primary_action_sequence", [true, false])
+		_bang(gun)
+		x.rounds -= 1
+		if x.rounds <= 0:
+			x.reload = 2.2
+
+	func _bang(gun) -> void:
+		Globals.spawn_local_effect(gun.muzzle_flash_effect, gun.muzzle_point.global_position, gun.muzzle_point.global_transform.basis.y)
+		var casing: String = Globals.get_bullet_casing(gun.bullet_type)
+		if casing != "":
+			Globals.spawn_local_effect(casing, gun.ejection_point.global_position, gun.ejection_point.global_transform.basis.z)
+		gun.can_chamber_round = false
+		gun.chamber_round(gun.find_attachment("magazine"), gun.firing_speed)
+
+	func _walk(x: Dictionary, owner, delta: float) -> void:
+		var h = x.h
+		var at: Vector3 = h.hips.global_position
+		var goal := Vector3.INF
+		var close := 1.0
+		match x.do:
+			"stay":
+				goal = x.post
+			"hunt":
+				if is_instance_valid(x.foe) and x.foe.alive:
+					goal = x.foe.hips.global_position
+					close = 7.0 if x.sees else 1.5
+				elif owner != null:
+					goal = owner.hips.global_position
+					close = 2.5
+			_:
+				if owner != null:
+					goal = owner.hips.global_position
+					close = 2.0 + 0.35 * x.slot
+		h.input_movement_state = 2 if x.sees else 1
+		if goal == Vector3.INF or at.distance_to(goal) < close:
+			h.input_dir = Vector3.ZERO
+			x.path = PackedVector3Array()
+			x.stuck = 0.0
+			return
+		x.repath -= delta
+		if x.repath <= 0.0 or x.path.is_empty():
+			x.repath = 0.6
+			x.path = _route(at, goal)
+		while x.path.size() > 1 and Vector2(x.path[0].x - at.x, x.path[0].z - at.z).length() < 0.45:
+			x.path.remove_at(0)
+		var next: Vector3 = x.path[0] if not x.path.is_empty() else goal
+		var way := Vector3(next.x - at.x, 0.0, next.z - at.z)
+		if way.length() < 0.1:
+			way = Vector3(goal.x - at.x, 0.0, goal.z - at.z)
+		way = way.normalized()
+		for y in guards:
+			if y != x and is_instance_valid(y.h):
+				var gap: Vector3 = at - y.h.hips.global_position
+				gap.y = 0.0
+				if gap.length() < 0.8 and gap.length() > 0.01:
+					way += gap.normalized() * 0.5
+		if not x.sees:
+			h.input_movement_state = 0 if at.distance_to(goal) > 5.0 else 1
+			_turn(h, h.pivot.global_position + way * 3.0, delta, 5.0)
+		h.is_moving = true
+		h.input_dir = h.input_dir.lerp(way.rotated(Vector3.UP, -h.pivot.global_rotation.y).normalized(), clampf(delta * 8.0, 0.0, 1.0))
+		x.stuck += delta
+		if x.stuck >= 1.0:
+			if at.distance_to(x.last) < 0.5:
+				_unstick(x, at, way)
+			elif at.distance_to(x.last) > 1.5:
+				x.tries = 0
+			x.stuck = 0.0
+			x.last = at
+
+	func _unstick(x: Dictionary, at: Vector3, way: Vector3) -> void:
+		x.tries = int(x.get("tries", 0)) + 1
+		var ahead: Vector3 = x.path[mini(2, x.path.size() - 1)] if x.path.size() > 1 else Vector3.INF
+		x.path = PackedVector3Array()
+		x.repath = 0.0
+		if x.tries >= 4 and ahead != Vector3.INF:
+			x.tries = 0
+			_set_down(x, ahead + Vector3.UP * 1.0)
+			return
+		for door in get_tree().get_nodes_in_group("Door"):
+			if door is Door and is_instance_valid(door.door_body) and door.door_body.global_position.distance_to(at) < 2.2:
+				var side := 1 if door.doorknob.global_transform.basis.z.dot(way) > 0.0 else -1
+				Network.send(0, door, "RPC_use_doorknob", [side, x.tries % 3 == 0])
+				return
+		if x.tries % 2 == 0:
+			x.h.jump_charge = 0.5
+			x.h.jump()
+
+	func _set_down(x: Dictionary, at: Vector3) -> void:
+		x.down = 0.0
+		x.last = at
+		Network.send(0, x.h, "RPC_teleport_to", [at + Vector3.UP * 0.2, Vector3(0, x.h.pivot.global_rotation.y, 0)])
+		Network.send(0, x.h, "RPC_toggle_ragdoll", [false])
+
+	func _drop_map() -> void:
+		if _region.is_valid():
+			NavigationServer3D.free_rid(_region)
+		if _map.is_valid():
+			NavigationServer3D.free_rid(_map)
+		_region = RID()
+		_map = RID()
+
+	func _bake() -> void:
+		if _baking:
+			return
+		var level = Globals.get_level()
+		var mesh := NavigationMesh.new()
+		mesh.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
+		mesh.geometry_collision_mask = 1 | (1 << 17)
+		mesh.cell_size = 0.15
+		mesh.cell_height = 0.1
+		mesh.agent_radius = 0.3
+		mesh.agent_height = 1.7
+		mesh.agent_max_climb = 0.5
+		mesh.agent_max_slope = 50.0
+		var shape := NavigationMeshSourceGeometryData3D.new()
+		NavigationServer3D.parse_source_geometry_data(mesh, shape, level)
+		_baking = true
+		NavigationServer3D.bake_from_source_geometry_data_async(mesh, shape, func():
+			_baking = false
+			if not is_instance_valid(level) or level != _level:
+				return
+			_drop_map()
+			_map = NavigationServer3D.map_create()
+			NavigationServer3D.map_set_cell_size(_map, 0.15)
+			NavigationServer3D.map_set_cell_height(_map, 0.1)
+			NavigationServer3D.map_set_active(_map, true)
+			_region = NavigationServer3D.region_create()
+			NavigationServer3D.region_set_map(_region, _map)
+			NavigationServer3D.region_set_navigation_mesh(_region, mesh)
+			_mesh = mesh)
+
+	func _route(from: Vector3, to: Vector3) -> PackedVector3Array:
+		if not _map.is_valid() or NavigationServer3D.map_get_iteration_id(_map) == 0:
+			return PackedVector3Array([to])
+		var way := NavigationServer3D.map_get_path(_map, from, to, true)
+		return way if not way.is_empty() else PackedVector3Array([to])

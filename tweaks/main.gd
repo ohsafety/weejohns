@@ -1,14 +1,15 @@
-extends Node
-# Wee Johns Tweaks: a test mod. Field of view, crosshair, performance and an easier team
-# screen, on any server. F10 opens it. Nothing here is sent to anyone or changes the match.
+# Wee Johns Tweaks for Standard Procedures
+# https://github.com/ohsafety/weejohns
 
-const VERSION := "0.4.0"
+extends Node
+
+const VERSION := "0.5.0"
 const PREFS := "user://wj_tweaks.cfg"
 const DEFAULTS := {
 	"fov": 85.0, "steady": false,
 	"cross": 0, "cross_colour": Color("7dff8c"), "cross_size": 8.0, "cross_thick": 2.0, "cross_gap": 4.0, "cross_dot": 2.0, "cross_turn": 0.0,
 	"cross_line": 1.0, "cross_spread": true,
-	"scale": 1.0, "upscale": 0, "lod": 1.0, "sun": true, "sun_far": 1.0, "sun_atlas": 0, "lamps": 0, "ssao": true, "glow": true,
+	"res": 720, "tex": 0, "sun_cheap": false, "smooth": true, "upscale": 0, "lod": 1.0, "sun": true, "sun_far": 1.0, "sun_atlas": 0, "lamps": 0, "ssao": true, "glow": true,
 	"casings": true, "blood": true, "marks": 128, "fps_cap": 0, "idle_fps": 0,
 	"keep_up": true, "log_slow": true, "seen10": false,
 	"updates": true, "auto_update": false, "click_through": true, "fit_names": true, "dark": false}
@@ -18,16 +19,15 @@ var layer: CanvasLayer = null
 var win: Win = null
 var view: View
 var speed: Speed
+var textures: Textures
 var teams: Teams
 var watch: Watch
 var tip: Control = null
 var cursor: Cursor
 var updates: Updates = null
 
-
 func _init() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-
 
 func _ready() -> void:
 	if Engine.has_meta("wjtweaks_loaded"):
@@ -36,21 +36,30 @@ func _ready() -> void:
 	Engine.set_meta("wjtweaks_loaded", true)
 	Engine.set_meta("wjtweaks_node", self)
 	if prefs.load(PREFS) != OK:
-		# These settings used to live in the main mod, so start from what was set there.
 		var old := ConfigFile.new()
 		if old.load("user://wjsp_prefs.cfg") == OK and old.has_section("tools"):
-			for k in ["fov", "cross", "cross_colour", "cross_size", "cross_thick", "cross_gap", "cross_spread", "scale", "lod", "sun", "idle_fps"]:
+			for k in ["fov", "cross", "cross_colour", "cross_size", "cross_thick", "cross_gap", "cross_spread", "lod", "sun", "idle_fps"]:
 				if old.has_section_key("tools", k):
 					prefs.set_value("set", k, old.get_value("tools", k))
+	if prefs.has_section_key("set", "scale"):
+		var was := 720.0 * float(prefs.get_value("set", "scale"))
+		var near := 720
+		for h in [360, 480, 540, 600]:
+			if absf(h - was) < absf(near - was):
+				near = h
+		prefs.set_value("set", "res", near)
+		prefs.erase_section_key("set", "scale")
+		prefs.save(PREFS)
 	Ui.P = DARK if of("dark") else LIGHT
 	view = View.new()
 	speed = Speed.new()
+	textures = Textures.new()
 	teams = Teams.new()
 	cursor = Cursor.new()
 	cursor.shut = close
 	add_child(cursor)
 	watch = Watch.new()
-	for part in [view, speed, teams, watch]:
+	for part in [view, speed, textures, teams, watch]:
 		part.m = self
 		add_child(part)
 	updates = Updates.new()
@@ -63,16 +72,13 @@ func _ready() -> void:
 	add_child(updates)
 	print("[WeeJohnsTweaks] v%s Ready" % VERSION)
 
-
 func of(key: String):
 	return prefs.get_value("set", key, DEFAULTS[key])
-
 
 func put(key: String, value) -> void:
 	prefs.set_value("set", key, value)
 	prefs.save(PREFS)
 	speed.soon()
-
 
 func put_all(what: Dictionary) -> void:
 	for k in what:
@@ -80,31 +86,25 @@ func put_all(what: Dictionary) -> void:
 	prefs.save(PREFS)
 	speed.soon()
 
-
 func sound(_id: String) -> void:
 	pass
-
 
 func me():
 	return Globals.get_player_by_id(Network.steam_id) if Globals.main != null else null
 
-
-# A server can ask for the game's own crosshair only.
 func cross_allowed() -> bool:
 	return Network.lobby_id == 0 or Steam.getLobbyData(Network.lobby_id, "wj_crosshair") != "0"
-
 
 func _process(_delta: float) -> void:
 	if Globals.main == null:
 		return
 	if layer == null:
 		layer = CanvasLayer.new()
-		layer.layer = 1061       # above the game's screen filter
+		layer.layer = 1061
 		add_child(layer)
 		layer.add_child(view.sheet)
 		if not of("seen10"):
 			_show_tip()
-
 
 func _input(event: InputEvent) -> void:
 	if not (event is InputEventKey and event.pressed and not event.echo):
@@ -113,11 +113,9 @@ func _input(event: InputEvent) -> void:
 		toggle()
 		get_viewport().set_input_as_handled()
 
-
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F10:
 		toggle()
-
 
 func toggle() -> void:
 	if layer == null:
@@ -138,8 +136,6 @@ func toggle() -> void:
 	else:
 		get_viewport().gui_release_focus()
 
-
-# Until F10 has been opened once, so nobody wonders where the settings are.
 func _show_tip() -> void:
 	tip = PanelContainer.new()
 	tip.theme = Ui.make_theme()
@@ -150,26 +146,19 @@ func _show_tip() -> void:
 	go.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	Ui.dress(go, "main")
 	go.pressed.connect(toggle)
-	tip.add_child(Ui.row([Ui.pic("logo", 26), Ui.stack([Ui.text("Wee Johns Tweaks is on", 13, Color("0a3a96"), true), Ui.text("F10: field of view, crosshair, performance", 12, Color("1a1a1a"))], 1), go], 10))
+	tip.add_child(Ui.row([Ui.pic("logo", 26), Ui.stack([Ui.text("Wee Johns Tweaks is on", 13, Color("0a3a96"), true), Ui.text("F10: field of view, crosshair, graphics", 12, Color("1a1a1a"))], 1), go], 10))
 	tip.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE, 14)
 	layer.add_child(tip)
-
 
 func close() -> void:
 	if win != null and win.visible:
 		toggle()
-
 
 func restyle() -> void:
 	Ui.P = DARK if of("dark") else LIGHT
 	win.queue_free()
 	win = null
 	toggle()
-
-
-# =============================================================================
-# Look and sound of the menus
-# =============================================================================
 
 const LIGHT := {
 	"desk": "c9d6ee", "body": "ece9d8", "field": "ffffff", "line": "c9c5b2", "fline": "7f9db9", "text": "1a1a1a", "muted": "5b5b50",
@@ -191,8 +180,6 @@ const DARK := {
 	"go": ["55a944", 0.0, "357f27", 1.0], "gohov": ["66bf54", 0.0, "3f9230", 1.0],
 	"red": ["c9503a", 0.0, "9c3222", 1.0], "redhov": ["dd614a", 0.0, "b03c2a", 1.0]}
 
-
-# A style box with a gradient, rounded corners, a border and an optional shadow.
 class Box extends StyleBox:
 	var fill: Texture2D = null
 	var tint := Color.WHITE
@@ -219,9 +206,6 @@ class Box extends StyleBox:
 			line.append(line[0])
 			RenderingServer.canvas_item_add_polyline(ci, line, PackedColorArray([edge]), 1.0, true)
 
-
-# --- Icons ---
-
 const ICONS := {
 	"home": "<path d='M3 11.5 12 4l9 7.5M5.5 10v10h13V10M10 20v-6h4v6'/>",
 	"games": "<rect x='3.5' y='3.5' width='17' height='17' rx='3'/><g fill='C' stroke='none'><circle cx='8.2' cy='8.2' r='1.7'/><circle cx='15.8' cy='15.8' r='1.7'/><circle cx='12' cy='12' r='1.7'/><circle cx='15.8' cy='8.2' r='1.7'/><circle cx='8.2' cy='15.8' r='1.7'/></g>",
@@ -240,6 +224,7 @@ const ICONS := {
 	"log": "<path d='M6 3.500h9l3.500 3.500v13.500H6zM9 9.500h6M9 13h6M9 16.500h4'/>",
 	"mega": "<path d='M4 10v4h3l9 4.500v-13L7 10zM19 9.500c1.500 1.500 1.500 3.500 0 5M7.500 14l1.500 5.500h2.500'/>",
 	"term": "<rect x='3' y='4.500' width='18' height='15' rx='1.500'/><path d='m7 9 3 3-3 3M12.500 15.500H17'/>",
+	"wild": "<path d='M6 11a6 6 0 0 1 12 0v4l-3 4H9l-3-4z'/><path d='M9.500 11.500v.5M14.500 11.500v.5M10 16h4M7 6 5 3M17 6l2-3'/>",
 	"fun": "<circle cx='12' cy='12' r='8.500'/><path d='M8 14c1 2 2.300 3 4 3s3-1 4-3M9 9v.5M15 9v.5'/>",
 	"sound": "<path d='M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11'/>",
 	"mute": "<path d='M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM16 9.500l5 5M21 9.500l-5 5'/>",
@@ -250,7 +235,6 @@ const ICONS := {
 	"dot": "<circle cx='12' cy='12' r='9' fill='C' stroke='none'/>",
 }
 
-# Pictures with their own colours.
 const PICS := {
 	"coin": "<circle cx='12' cy='12' r='10.500' fill='#c98a00'/><circle cx='12' cy='11.300' r='10' fill='#ffd447'/><circle cx='12' cy='11.300' r='7.400' fill='#f5b81a'/><path d='M7.300 8.500l1.800 6 2.900-4.600 2.900 4.600 1.800-6' fill='none' stroke='#fff3b0' stroke-width='1.900' stroke-linejoin='round' stroke-linecap='round'/>",
 	"7": "<path d='M4.500 4h15v4.200L13 21H7.600l6-12.500H8.300L7.800 11H4.500z' fill='#e2231a' stroke='#7a0c07' stroke-width='1' stroke-linejoin='round'/><path d='M6 5.500h12' stroke='#ff9a8f' stroke-width='1.200'/>",
@@ -263,17 +247,6 @@ const PICS := {
 	"paper": "<path d='M5.500 3h9l4.500 4.500V21h-13.500z' fill='#fbfbf4' stroke='#7c8794' stroke-width='1.200'/><path d='M14.500 3v4.500H19' fill='#d8dee6' stroke='#7c8794' stroke-width='1.200'/><path d='M8 11h8M8 14h8M8 17h5' stroke='#8fb0dd' stroke-width='1.200'/>",
 	"scissors": "<path d='M8.500 15.500 19 3.500M15.500 15.500 5 3.500' stroke='#8c96a5' stroke-width='2.400' stroke-linecap='round'/><circle cx='7' cy='18' r='3' fill='none' stroke='#d8482c' stroke-width='2.200'/><circle cx='17' cy='18' r='3' fill='none' stroke='#d8482c' stroke-width='2.200'/>",
 }
-
-
-# --- Theme ---
-
-
-# --- Small builders ---
-
-# --- Sounds ---
-# Every sound is worked out from a few tones when it's first needed, so there are no files.
-# A tone: [pitch, start, length, loudness, shape, pitch at the end]. Shapes: 0 smooth,
-# 1 soft bell, 2 hollow, 3 noise, 4 thud.
 
 const TONES := {
 	"click": [[1500, 0.0, 0.03, 0.22, 0, 900], [0, 0.0, 0.008, 0.12, 3, 0]],
@@ -296,7 +269,6 @@ const TONES := {
 	"hum": [[110, 0.0, 0.5, 0.16, 5, 110], [220, 0.0, 0.5, 0.07, 5, 220]],
 }
 
-
 class Ui:
 	static var P: Dictionary = LIGHT
 	static var _tex := {}
@@ -308,7 +280,6 @@ class Ui:
 	static func col(key: String) -> Color:
 		return Color(P[key])
 
-	# A texture with the named gradient, down or across.
 	static func grad(stops: Array, across := false) -> Texture2D:
 		var id := str(stops) + str(across)
 		if _tex.has(id):
@@ -324,7 +295,6 @@ class Ui:
 		_tex[id] = ImageTexture.create_from_image(img)
 		return _tex[id]
 
-	# Points of a rounded rectangle. radii: top left, top right, bottom right, bottom left.
 	static func round_rect(r: Rect2, radii: Array) -> PackedVector2Array:
 		var out := PackedVector2Array()
 		var corners := [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]
@@ -381,7 +351,6 @@ class Ui:
 		var t := Theme.new()
 		t.default_font = font()
 		t.default_font_size = 13
-		# The game's own theme outlines every word; these menus don't want that.
 		for kind in ["Label", "Button", "OptionButton", "CheckBox", "LineEdit", "TextEdit", "RichTextLabel", "ProgressBar", "PopupMenu", "TooltipLabel"]:
 			t.set_constant("outline_size", kind, 0)
 			t.set_color("font_shadow_color", kind, Color.TRANSPARENT)
@@ -591,17 +560,9 @@ class Ui:
 		into.add_child(outer)
 		return body
 
-
-# =============================================================================
-# The cursor, and one menu at a time
-# =============================================================================
-
-# Both Wee Johns mods use this. Their windows share a group, so each can see and close the
-# other's. The cursor is free only while one of them is open, and goes back to the game when
-# the last one closes.
 class Cursor extends Node:
 	const GROUP := "wj_menus"
-	var shut: Callable              # closes this mod's window
+	var shut: Callable
 	var _held := false
 	var _left := 0.0
 
@@ -609,7 +570,6 @@ class Cursor extends Node:
 		process_mode = Node.PROCESS_MODE_ALWAYS
 		process_physics_priority = -1000
 
-	# A respawn clears the game's flag. This puts it back before the game reads it.
 	func _physics_process(_d: float) -> void:
 		if _held and open_window() != null:
 			var p = player()
@@ -632,7 +592,6 @@ class Cursor extends Node:
 			return null
 		return level.gamemode.get_node_or_null("interface/buy_menu")
 
-	# Called as a window opens: everything else that's open closes.
 	func opening(window: Control) -> void:
 		window.add_to_group(GROUP)
 		window.set_meta("closing", false)
@@ -658,12 +617,11 @@ class Cursor extends Node:
 			return
 		var w = open_window()
 		if w != null and _held and (p.pause_menu.visible or p.buy_menu_active):
-			# One of the game's own menus opened on top, so ours makes way.
 			w.shut()
 			w = open_window()
 		if w != null:
 			_held = true
-			_left = 0.1       # so the Esc that closes it doesn't also open the pause menu
+			_left = 0.1
 			p.admin_menu_active = true
 		elif _held:
 			_left -= delta
@@ -671,7 +629,6 @@ class Cursor extends Node:
 				_held = false
 				p.admin_menu_active = false
 
-	# F9, for a cursor that won't go away: closes every menu and gives the mouse back.
 	func _input(e: InputEvent) -> void:
 		if e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_F9:
 			lock()
@@ -695,13 +652,6 @@ class Cursor extends Node:
 			p.avatar.free_mouse_override = false
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
-
-# =============================================================================
-# Dropdowns and colours
-# =============================================================================
-
-# Godot's own open as windows on layer 1024, which is underneath these menus. These open on
-# the same layer as the menu they belong to.
 class Pop extends Button:
 	var over: Control = null
 	var sheet: PanelContainer = null
@@ -754,16 +704,14 @@ class Pop extends Button:
 		if not is_visible_in_tree():
 			shut_pop()
 		else:
-			_place()      # the menu can be scrolled or dragged underneath
+			_place()
 
 	func _exit_tree() -> void:
 		shut_pop()
 
-
-# Used the way an OptionButton is.
 class Drop extends Pop:
 	signal item_selected(index: int)
-	var items: Array = []         # [text, metadata]
+	var items: Array = []
 	var selected := -1
 	var item_count: int:
 		get: return items.size()
@@ -823,8 +771,6 @@ class Drop extends Pop:
 		sc.add_child(list)
 		into.add_child(sc)
 
-
-# Used the way a ColorPickerButton is.
 class Swatch extends Pop:
 	signal color_changed(c: Color)
 	var color := Color.WHITE:
@@ -847,7 +793,6 @@ class Swatch extends Pop:
 		var p := ColorPicker.new()
 		p.picker_shape = ColorPicker.SHAPE_HSV_RECTANGLE
 		p.edit_alpha = edit_alpha
-		# These parts open windows of their own, which would be hidden.
 		p.sampler_visible = false
 		p.color_modes_visible = false
 		p.presets_visible = false
@@ -858,27 +803,19 @@ class Swatch extends Pop:
 			color_changed.emit(c))
 		into.add_child(p)
 
-
-# =============================================================================
-# Updates
-# =============================================================================
-
-# Looks once per launch whether there's a newer version on GitHub, and can swap it in. A
-# download is only used if it matches the fingerprint published with it, says it's the version
-# it should be, and compiles in this copy of the game. The new one starts with the next launch.
 class Updates extends Node:
 	signal changed
 	const RAW := "https://raw.githubusercontent.com/ohsafety/weejohns/main/"
 	const PAGE := "https://github.com/ohsafety/weejohns#install"
 	const GROUP := "wj_update_cards"
 	var base := RAW
-	var key := ""                 # its entry in version.json
-	var folder := ""              # what the mod's folder is called
+	var key := ""
+	var folder := ""
 	var title := ""
 	var version := ""
-	var get_opt: Callable         # of "updates" and "auto_update"
+	var get_opt: Callable
 	var set_opt: Callable
-	var state := "idle"           # idle, checking, current, available, working, done, failed
+	var state := "idle"
 	var latest := {}
 	var problem := ""
 	var later := false
@@ -906,7 +843,6 @@ class Updates extends Node:
 		_card()
 		changed.emit()
 
-	# Calls back with the bytes, or null.
 	func _fetch(path: String, most: int, back: Callable) -> void:
 		var http := HTTPRequest.new()
 		http.timeout = 30.0
@@ -940,6 +876,9 @@ class Updates extends Node:
 	func install() -> void:
 		if state in ["working", "done"] or latest.is_empty():
 			return
+		if RegEx.create_from_string("^([a-z]+/)?main\\.gd$").search(str(latest.get("file", ""))) == null:
+			_set_state("failed", "The update list doesn't look right, so nothing was downloaded.")
+			return
 		_set_state("working")
 		_fetch(str(latest.get("file", "")), 8388608, func(body):
 			if body == null:
@@ -967,8 +906,6 @@ class Updates extends Node:
 				print("[%s] Updated to %s, %d copies" % [folder, latest.version, done])
 				_set_state("done"))
 
-	# Every copy there is, as any of them could be the one that loads next time: next to the
-	# game (the installer), in the mods folder (ULM), or in a zip in there.
 	func _put(body: PackedByteArray) -> int:
 		var done := 0
 		for dir in [root.path_join(folder), root.path_join("mods").path_join(folder)]:
@@ -986,7 +923,6 @@ class Updates extends Node:
 					done += 1
 		return done
 
-	# mod.json with the new version. Whether it's switched on stays as it was.
 	func _about(now: String) -> PackedByteArray:
 		var d = JSON.parse_string(now) if now != "" else null
 		if not d is Dictionary:
@@ -994,7 +930,6 @@ class Updates extends Node:
 		d["version"] = str(latest.version)
 		return JSON.stringify(d).to_utf8_buffer()
 
-	# Written beside the old file first, so a crash halfway can't leave half a mod.
 	func _write(path: String, body: PackedByteArray) -> bool:
 		var f := FileAccess.open(path + ".new", FileAccess.WRITE)
 		if f == null:
@@ -1039,8 +974,6 @@ class Updates extends Node:
 		DirAccess.remove_absolute(temp)
 		return not whole.is_empty() and _write(path, whole)
 
-	# --- On the main menu ---
-
 	func _process(_d: float) -> void:
 		if card == null:
 			return
@@ -1059,7 +992,7 @@ class Updates extends Node:
 		if card != null:
 			card.get_parent().queue_free()
 			card = null
-		var silent := state == "failed" and latest.is_empty()       # just no internet
+		var silent := state == "failed" and latest.is_empty()
 		if later or silent or not state in ["available", "working", "done", "failed"]:
 			return
 		var layer := CanvasLayer.new()
@@ -1120,8 +1053,6 @@ class Updates extends Node:
 		b.pressed.connect(func(): what.call())
 		return b
 
-	# --- In the settings page ---
-
 	func rows(p: Page, into: Control) -> void:
 		var line := Ui.row([])
 		into.add_child(line)
@@ -1148,10 +1079,6 @@ class Updates extends Node:
 		into.add_child(p.check("Look for updates when the game starts", bool(get_opt.call("updates")), func(v): set_opt.call("updates", v), "Asks GitHub which version is the newest. Nothing about you is sent."))
 		into.add_child(p.check("Install them by itself", bool(get_opt.call("auto_update")), func(v): set_opt.call("auto_update", v), "Downloads and swaps in the new version. It starts the next time you open the game."))
 
-# =============================================================================
-# Field of view and crosshair
-# =============================================================================
-
 class View extends Node:
 	var m
 	var sheet: CrossSheet
@@ -1163,8 +1090,6 @@ class View extends Node:
 		sheet.t = self
 
 	func _ready() -> void:
-		# The game eases the view towards its own angle every step, so ours is taken off
-		# before it does that and put back on after.
 		for last in [false, true]:
 			var step := FovStep.new()
 			step.t = self
@@ -1198,7 +1123,6 @@ class View extends Node:
 		var item = p.avatar.armR_manager.attached_item
 		return item if is_instance_valid(item) and "crosshair" in item and item.crosshair != null else null
 
-	# 1 dot, 2 cross, 3 cross with dot, 4 circle, 5 T shape, 6 circle with dot, 7 nothing
 	func draw_cross(on: CanvasItem, at: Vector2, open: float) -> void:
 		var kind := int(m.of("cross"))
 		var colour: Color = m.of("cross_colour")
@@ -1221,7 +1145,6 @@ class View extends Node:
 			if kind in [1, 3, 6]:
 				on.draw_circle(at, float(m.of("cross_dot")) + edge, c)
 
-	# A crosshair as one line of text, to send to a friend.
 	const SHARED := ["cross", "cross_size", "cross_thick", "cross_gap", "cross_dot", "cross_turn", "cross_line", "cross_spread"]
 
 	func code() -> String:
@@ -1244,11 +1167,10 @@ class View extends Node:
 		m.put_all(got)
 		return true
 
-
 class FovStep extends Node:
 	var t: View
 	var last := false
-	var base := 0.0            # the game's own angle, kept by the last step
+	var base := 0.0
 
 	func _physics_process(_d: float) -> void:
 		var p = t.m.me()
@@ -1265,10 +1187,8 @@ class FovStep extends Node:
 			return
 		var now: float = p.camera.fov
 		base = now
-		# Nothing at 60 and below (aiming, scopes, cameras), all of it from 85 up.
 		var seen := minf(now, 85.0) if steady else now
 		p.camera.fov = minf(seen + (want - 85.0) * clampf((now - 60.0) / 25.0, 0.0, 1.0), 118.0)
-
 
 class CrossSheet extends Control:
 	var t: View
@@ -1290,17 +1210,12 @@ class CrossSheet extends Control:
 			open = maxf(at.distance_to(p.camera.unproject_position(gun.crosshair.get_child(1).global_position)) - 5.0, 0.0)
 		t.draw_cross(self, at, open)
 
-
-# =============================================================================
-# Performance
-# =============================================================================
-
 class Speed extends Node:
 	var m
 	var _wait := 0.0
-	var _changed := false          # something of ours is applied
-	var _sun := {}                 # light -> [shadows, distance]
-	var _env := {}                 # environment -> [ssao, glow, ssil, ssr]
+	var _changed := false
+	var _sun := {}
+	var _env := {}
 	var _away := false
 	var _hidden: Array = []
 
@@ -1344,7 +1259,7 @@ class Speed extends Node:
 		_blood()
 		_marks()
 		var plain := true
-		for k in ["scale", "upscale", "lod", "sun", "sun_far", "sun_atlas", "lamps", "ssao", "glow"]:
+		for k in ["res", "sun_cheap", "smooth", "upscale", "lod", "sun", "sun_far", "sun_atlas", "lamps", "ssao", "glow"]:
 			if m.of(k) != DEFAULTS[k]:
 				plain = false
 		if plain and not _changed:
@@ -1352,8 +1267,13 @@ class Speed extends Node:
 		_changed = not plain
 		var g := clampi(int(SaveSystem.settings_graphics), 0, 2)
 		var v := get_viewport()
-		v.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if int(m.of("upscale")) == 1 and float(m.of("scale")) < 1.0 else Viewport.SCALING_3D_MODE_BILINEAR
-		v.scaling_3d_scale = m.of("scale")
+		var sharp := _resolution()
+		v.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if int(m.of("upscale")) == 1 and sharp < 1.0 else Viewport.SCALING_3D_MODE_BILINEAR
+		v.scaling_3d_scale = sharp
+		v.anisotropic_filtering_level = _aniso if m.of("smooth") else Viewport.ANISOTROPY_DISABLED
+		var edges: int = RenderingServer.SHADOW_QUALITY_HARD if m.of("sun_cheap") else [RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM, RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM, RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW][g]
+		RenderingServer.directional_soft_shadow_filter_set_quality(edges)
+		RenderingServer.positional_soft_shadow_filter_set_quality(edges)
 		v.mesh_lod_threshold = [2.0, 4.0, 8.0][g] * float(m.of("lod"))
 		RenderingServer.directional_shadow_atlas_set_size([[4096, 1024, 1024][g], 1024, 2048, 4096][int(m.of("sun_atlas"))], true)
 		v.positional_shadow_atlas_size = [[2048, 0, 0][g], 0, 1024, 2048][int(m.of("lamps"))]
@@ -1376,7 +1296,17 @@ class Speed extends Node:
 			env.glow_enabled = _env[eid][1] and m.of("glow")
 			env.ssr_enabled = _env[eid][3] and m.of("glow")
 
-	# Bullet casings are simulated one by one. Hidden ones don't need to be.
+	var _aniso: int = Viewport.ANISOTROPY_4X
+	func _resolution() -> float:
+		var want := int(m.of("res"))
+		var win := get_window()
+		win.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS if want > 720 else Window.CONTENT_SCALE_MODE_VIEWPORT
+		return clampf(want / (shown_height() if want > 720 else 720.0), 0.25, 1.0)
+
+	func shown_height() -> float:
+		var s := get_window().size
+		return maxf(minf(s.y, s.x * 9.0 / 16.0), 1.0)
+
 	func _on_added(node: Node) -> void:
 		if node is Debris and not m.of("casings") and str(node.name).contains("casing"):
 			_drop.call_deferred(node)
@@ -1386,13 +1316,10 @@ class Speed extends Node:
 			node.settled = true
 			node.visible = false
 
-	# --- Blood ---
-
 	const BLOODY := ["blood_splatter", "blood_drip", "bullet_impact_body", "impact_body_intense", "severed_limb_explosion"]
-	var _bled := false            # some is hidden
-	var _from = null              # the game's effects, once we're listening to them
+	var _bled := false
+	var _from = null
 
-	# Pictures only: the sounds in the same effects still play.
 	func _blood() -> void:
 		var from = Globals.main.world.get("effect_spawner") if Globals.main.world != null else null
 		if from != null and from != _from and from.has_signal("effect_spawned"):
@@ -1417,7 +1344,6 @@ class Speed extends Node:
 			_bled = true
 			_dress(e, m.of("blood"))
 
-	# The game uses these again, so the parts are switched both ways.
 	func _dress(e, on: bool) -> void:
 		for part in e.get_children():
 			if part is GPUParticles3D or part is Decal:
@@ -1425,7 +1351,6 @@ class Speed extends Node:
 				if part is GPUParticles3D and not on:
 					part.emitting = false
 
-	# Bullet holes and blood stay all round, up to 128 of each kind. This hides the oldest.
 	func _marks() -> void:
 		var keep := int(m.of("marks"))
 		var from = Globals.main.world.get("effect_spawner") if Globals.main.world != null else null
@@ -1444,23 +1369,101 @@ class Speed extends Node:
 					all[i].visible = false
 					_hidden.append(all[i])
 
+class Textures extends Node:
+	const SIZES := [0, 512, 256, 128, 64]
+	const KEEP := ["/interface/", "/documents/", "/theme/", "icon", "/menu_art/", "/meta/", "thumbnail", "font", "titlecard", "screenshot", "lut", "crosshair", "scope", "reticle"]
+	const PER_FRAME := 60
+	var m
+	var _files := []
+	var _at := 0
+	var _big := false
+	var _done := {}
 
-# The game runs its physics 60 times a second whatever happens. When one step takes too long
-# it runs more of them in the next frame to catch up, up to 8, which makes that frame longer
-# still: in a big fight 40 fps falls to 10. Two things stop that:
-#   - never more than 3 steps in one frame. Below 20 fps your own movement slows a little.
-#   - 30 steps a second instead of 60 while you're dead or watching.
-# The rate is never touched while you're alive: at 45, a held rifle wobbles by 10 degrees and
-# jumps go higher. Never when hosting either, since everyone's game depends on the host's.
-# The same thing also writes down what was slow, to user://wj_slow.txt on this PC only.
+	func _process(_delta: float) -> void:
+		var most: int = SIZES[clampi(int(m.of("tex")), 0, 4)]
+		if (most == 0 and _done.is_empty()) or Globals.main == null:
+			return
+		if _files.is_empty():
+			_list("res://")
+			if _files.is_empty():
+				set_process(false)
+				return
+		var room := 4
+		for i in PER_FRAME:
+			_at = (_at + 1) % _files.size()
+			if _check(_files[_at], most):
+				room -= 4 if _big else 1
+				if room <= 0:
+					return
+
+	func _list(at: String) -> void:
+		var d := DirAccess.open(at)
+		if d == null:
+			return
+		for f in d.get_files():
+			if f.ends_with(".import"):
+				var p := at.path_join(f.trim_suffix(".import"))
+				var low := p.to_lower()
+				if low.get_extension() in ["png", "jpg", "jpeg", "webp", "tga", "exr", "hdr", "dds"] and not KEEP.any(func(k): return low.contains(k)):
+					_files.append(p)
+		for f in d.get_directories():
+			if not f.begins_with("."):
+				_list(at.path_join(f))
+
+	func _check(path: String, most: int) -> bool:
+		if not ResourceLoader.has_cached(path):
+			_done.erase(path)
+			return false
+		var t = ResourceLoader.get_cached_ref(path)
+		if not t is CompressedTexture2D:
+			return false
+		var want := maxi(most, 256) if most > 0 and path.contains("/foliage/") else most
+		if maxi(t.get_width(), t.get_height()) <= want:
+			want = 0
+		var was: Array = _done.get(path, [0, 0])
+		var now: int = was[1] if was[0] == t.get_instance_id() else 0
+		if now == want:
+			if want == 0:
+				_done.erase(path)
+			return false
+		_big = maxi(t.get_width(), t.get_height()) > 600
+		if now != 0:
+			t.load(t.load_path)
+			_done.erase(path)
+		if want != 0:
+			_done[path] = [t.get_instance_id(), want]
+			_cut(t, want)
+		return true
+
+	func _cut(t: CompressedTexture2D, most: int) -> void:
+		var full := t.get_image()
+		if full == null or full.is_empty():
+			return
+		var steps := 0
+		while maxi(full.get_width() >> steps, full.get_height() >> steps) > most:
+			steps += 1
+		var small: Image = null
+		var w := maxi(full.get_width() >> steps, 1)
+		var h := maxi(full.get_height() >> steps, 1)
+		if full.has_mipmaps() and steps <= full.get_mipmap_count():
+			if not full.is_compressed() or (w % 4 == 0 and h % 4 == 0):
+				small = Image.create_from_data(w, h, true, full.get_format(), full.get_data().slice(full.get_mipmap_offset(steps)))
+		elif not full.is_compressed():
+			full.resize(w, h, Image.INTERPOLATE_BILINEAR)
+			small = full
+		if small == null or small.is_empty():
+			return
+		RenderingServer.texture_replace(t.get_rid(), RenderingServer.texture_2d_create(small))
+		RenderingServer.texture_set_size_override(t.get_rid(), t.get_width(), t.get_height())
+
 class Watch extends Node:
 	const FILE := "user://wj_slow.txt"
 	var m
-	var ours := false              # we have changed the step settings
+	var ours := false
 	var state := ""
 	var _slow := 0.0
 	var _well := 0.0
-	var _low := false              # stepping at 30
+	var _low := false
 	var _frames := 0
 	var _t := 0.0
 	var _sum := {}
@@ -1491,7 +1494,7 @@ class Watch extends Node:
 		var steps := Engine.get_physics_frames() - _last_steps
 		_last_steps = Engine.get_physics_frames()
 		var step: float = _sum["step"] / _frames
-		var load_part := step * steps / _t / 1000.0        # share of each second spent on physics
+		var load_part := step * steps / _t / 1000.0
 		if in_game():
 			_decide(fps, load_part)
 			_quiet -= _t
@@ -1525,7 +1528,6 @@ class Watch extends Node:
 			Engine.physics_ticks_per_second = rate
 		Engine.max_physics_steps_per_frame = 3 if want else 8
 
-	# One line with everything that could be the reason.
 	func _note(fps: float, step: float, rate: float) -> void:
 		if _lines >= 400:
 			return
@@ -1545,7 +1547,7 @@ class Watch extends Node:
 			"nodes": int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)), "orphans": int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)), "memory_mb": int(Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0), "video_mb": int(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0),
 			"active_bodies": int(Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS)), "pairs": int(Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS)),
 			"players": Network.lobby_members.size(), "bodies": bodies.size(), "dead": bodies.filter(func(h): return not h.alive).size(), "items": things.size(), "effects": fx.get_child_count() if fx != null else 0,
-			"retry": Network.try_again_buffer.size(), "alive": alive(), "graphics": SaveSystem.settings_graphics, "screen": str(get_window().size), "sharpness": m.of("scale"),
+			"retry": Network.try_again_buffer.size(), "alive": alive(), "graphics": SaveSystem.settings_graphics, "screen": str(get_window().size), "sharpness": m.of("res"), "textures": m.of("tex"), "texture_mb": int(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0), "renderer": RenderingServer.get_current_rendering_method(),
 			"map": str(level.level_reference.name) if level.level_reference != null else "", "mode": Steam.getLobbyData(Network.lobby_id, "mode_name"), "keep_up": ours, "version": VERSION}
 		var fresh := not FileAccess.file_exists(FILE)
 		var f := FileAccess.open(FILE, FileAccess.WRITE if fresh else FileAccess.READ_WRITE)
@@ -1558,14 +1560,6 @@ class Watch extends Node:
 		f.store_line(JSON.stringify(d))
 		f.close()
 
-
-# =============================================================================
-# Team screen
-# =============================================================================
-
-# Every name on a team button is a button of its own, so in a full lobby there's hardly
-# anywhere left to click that joins the team. Here left click always joins, and right click
-# on a name opens that player's options.
 class Teams extends Node:
 	var m
 	var _wait := 0.0
@@ -1605,14 +1599,13 @@ class Teams extends Node:
 					tall += badge.custom_minimum_size.y + b.member_list_vbox.get_theme_constant("separation")
 			_fit(b, tall)
 
-	# Shrinks a list of names that is taller than its button.
 	func _fit(b, tall: float) -> void:
 		var list: Control = b.member_list_vbox
 		var room: float = b.size.y - 8.0
 		var by := 1.0
 		if m.of("fit_names") and tall > room and room > 60.0:
 			by = clampf(room / tall, 0.45, 1.0)
-		list.pivot_offset = Vector2(list.size.x / 2.0, list.size.y)   # it grows upwards
+		list.pivot_offset = Vector2(list.size.x / 2.0, list.size.y)
 		list.scale = Vector2(by, by)
 
 	func _on_input(e: InputEvent, b) -> void:
@@ -1629,7 +1622,6 @@ class Teams extends Node:
 				return badge
 		return null
 
-
 class Page extends VBoxContainer:
 	var m
 	var w
@@ -1637,8 +1629,6 @@ class Page extends VBoxContainer:
 	func build() -> void:
 		pass
 
-	# Called when the server sends something new. Return true if it was dealt with in
-	# place; otherwise the page is left as it is.
 	func refresh(_topic: String) -> void:
 		pass
 
@@ -1662,8 +1652,6 @@ class Page extends VBoxContainer:
 		b.mouse_exited.connect(func(): w.hint(""))
 		return b
 
-	# Text at the bottom of the window while the mouse is on something. A tooltip would open
-	# underneath the menu.
 	func hinted(c: Control, t: String) -> void:
 		if not c.has_meta("hint"):
 			c.mouse_entered.connect(func(): w.hint(str(c.get_meta("hint"))))
@@ -1704,7 +1692,6 @@ class Page extends VBoxContainer:
 		c.mouse_exited.connect(func(): w.hint(""))
 		return c
 
-	# A labelled slider. show turns the value into words.
 	func slider(label: String, from: float, to: float, step: float, value: float, show_it: Callable, changed: Callable, hint := "") -> HBoxContainer:
 		var s := HSlider.new()
 		s.min_value = from
@@ -1725,7 +1712,6 @@ class Page extends VBoxContainer:
 		s.mouse_exited.connect(func(): w.hint(""))
 		return Ui.row([name_label, Ui.wide(s), out])
 
-
 class NavButton extends Button:
 	var m
 	var on := false
@@ -1744,11 +1730,6 @@ class NavButton extends Button:
 	func icon_for(c: Color) -> Texture2D:
 		return Ui.glyph(get_meta("pic"), 17, c)
 
-
-# =============================================================================
-# The window (F10)
-# =============================================================================
-
 class Win extends Control:
 	var m
 	var frame: PanelContainer
@@ -1757,7 +1738,7 @@ class Win extends Control:
 	var tabs := {}
 	var page := "view"
 	var grab := Vector2.INF
-	const PAGES := {"view": ["View", "screen"], "cross": ["Crosshair", "screen"], "speed": ["Performance", "speed"], "teams": ["Team screen", "people"]}
+	const PAGES := {"view": ["View", "screen"], "cross": ["Crosshair", "screen"], "speed": ["Graphics", "speed"], "teams": ["Team screen", "people"]}
 
 	func _ready() -> void:
 		theme = Ui.make_theme()
@@ -1848,7 +1829,6 @@ class Win extends Control:
 		p.build()
 		hint("")
 
-
 class ViewPage extends Page:
 	func build() -> void:
 		var f := Ui.panel("Field of view", self)
@@ -1861,7 +1841,6 @@ class ViewPage extends Page:
 			m.restyle.call_deferred()))
 		var u := Ui.panel("Updates", self)
 		m.updates.rows(self, u)
-
 
 class CrossPage extends Page:
 	const PRESETS := {"Green cross": "WJ-3-6-2-4-1-0-1-1-7dff8cff", "White dot": "WJ-1-6-2-4-2-0-1-0-ffffffff", "Cyan T": "WJ-5-8-2-3-2-0-1-1-4fe3ffff", "Red X": "WJ-2-7-2-4-2-45-1-1-ff5050ff", "Ring": "WJ-6-10-2-4-2-0-1-1-ffe14fff"}
@@ -1908,8 +1887,6 @@ class CrossPage extends Page:
 			DisplayServer.clipboard_set(m.view.code())
 			w.hint("Copied: " + m.view.code()))]))
 
-	# Changing how it looks does nothing to the game's own crosshair, or to none at all, so that
-	# also picks a shape to change.
 	func style(key: String, value) -> void:
 		if int(m.of("cross")) in [0, 7]:
 			m.put("cross", 2)
@@ -1920,7 +1897,6 @@ class CrossPage extends Page:
 		var l := Ui.text(t)
 		l.custom_minimum_size.x = 150
 		return l
-
 
 class Preview extends Control:
 	var t: View
@@ -1940,13 +1916,14 @@ class Preview extends Control:
 			t.draw_cross(self, size / 2.0, 4.0 + 4.0 * sin(Time.get_ticks_msec() / 500.0) if t.m.of("cross_spread") else 0.0)
 		draw_rect(Rect2(Vector2.ZERO, size), Ui.col("line"), false, 1.0)
 
-
 class SpeedPage extends Page:
 	const SETS := {
 		"Game default": ["Leaves everything as the game set it.", {}],
-		"Balanced": ["Hard to notice in play.", {"lod": 3.0, "sun_atlas": 2, "ssao": false, "marks": 60, "idle_fps": 30}],
-		"Fast": ["Shorter shadows, no casings, slightly softer picture.", {"scale": 0.85, "lod": 5.0, "sun_far": 0.5, "sun_atlas": 1, "lamps": 2, "ssao": false, "glow": false, "casings": false, "marks": 30, "idle_fps": 20}],
-		"Fastest": ["No shadows or blood, and a softer picture.", {"scale": 0.65, "lod": 8.0, "sun": false, "lamps": 1, "ssao": false, "glow": false, "casings": false, "blood": false, "marks": 10, "idle_fps": 15}]}
+		"Balanced": ["Hard to notice in play.", {"tex": 1, "lod": 3.0, "sun_atlas": 2, "ssao": false, "marks": 60, "idle_fps": 30}],
+		"Fast": ["Shorter shadows, no casings, slightly softer picture.", {"res": 600, "tex": 2, "lod": 5.0, "sun_far": 0.5, "sun_atlas": 1, "sun_cheap": true, "lamps": 2, "ssao": false, "glow": false, "casings": false, "marks": 30, "idle_fps": 20}],
+		"Fastest": ["No shadows or blood, and a softer picture.", {"res": 480, "tex": 3, "smooth": false, "lod": 8.0, "sun": false, "sun_cheap": true, "lamps": 1, "ssao": false, "glow": false, "casings": false, "blood": false, "marks": 10, "idle_fps": 15}],
+		"Potato": ["As low as it goes. Set the game's own graphics to its lowest as well.", {"res": 360, "tex": 4, "smooth": false, "lod": 10.0, "sun": false, "sun_cheap": true, "lamps": 1, "ssao": false, "glow": false, "casings": false, "blood": false, "marks": 0, "idle_fps": 10}]}
+	const HEIGHTS := [270, 360, 480, 540, 600, 720, 900, 1080, 1440, 2160]
 
 	func build() -> void:
 		var graph := Graph.new()
@@ -1956,7 +1933,7 @@ class SpeedPage extends Page:
 		for n in SETS:
 			strip.add_child(Ui.wide(button(n, func():
 				var all := {}
-				for k in ["scale", "upscale", "lod", "sun", "sun_far", "sun_atlas", "lamps", "ssao", "glow", "casings", "blood", "marks", "idle_fps"]:
+				for k in ["res", "tex", "smooth", "sun_cheap", "upscale", "lod", "sun", "sun_far", "sun_atlas", "lamps", "ssao", "glow", "casings", "blood", "marks", "idle_fps"]:
 					all[k] = SETS[n][1].get(k, DEFAULTS[k])
 				m.put_all(all)
 				w.go("speed"), "", SETS[n][0])))
@@ -1967,16 +1944,17 @@ class SpeedPage extends Page:
 		var sc := Ui.scroll(inside)
 		sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		add_child(sc)
+		_screen(Ui.panel("Resolution", inside))
+		_textures(Ui.panel("Textures", inside))
 		var big := Ui.panel("Big lobbies", inside)
 		big.add_child(check("Stop the frame rate collapsing in big fights", m.of("keep_up"), func(v): m.put("keep_up", v), "When the game falls behind, it piles up extra work and gets slower still. This limits that. Below 20 fps you move a little slower instead. Off while you host."))
 		big.add_child(check("Write down what's slow", m.of("log_slow"), func(v): m.put("log_slow", v), "Below 45 fps, adds a line to wj_slow.txt in the game's data folder. It stays on this PC."))
 		var pct := func(v): return "%d%%" % roundi(v * 100)
 		var a := Ui.panel("Graphics card", inside)
-		a.add_child(slider("3D sharpness", 0.5, 1.0, 0.05, m.of("scale"), pct, func(v): m.put("scale", float(v)), "Draws the world at a lower resolution. Menus and text stay sharp. The biggest gain on a weak graphics card."))
-		a.add_child(check("Sharpen when it's lowered", int(m.of("upscale")) == 1, func(v): m.put("upscale", 1 if v else 0), "Uses AMD's FSR 1, on any card. Costs a little."))
 		a.add_child(check("Shadows from the sun", m.of("sun"), func(v): m.put("sun", v), "Outdoor shadows. Turning them off helps most on Street and District."))
 		a.add_child(slider("Sun shadow distance", 0.25, 1.0, 0.05, m.of("sun_far"), pct, func(v): m.put("sun_far", float(v)), "Shadows further away than this aren't drawn."))
 		a.add_child(pick("Sun shadow detail", ["Game setting", "Low", "Medium", "High"], "sun_atlas"))
+		a.add_child(check("Hard shadow edges", m.of("sun_cheap"), func(v): m.put("sun_cheap", v), "Skips softening the edges of shadows. A little faster."))
 		a.add_child(pick("Shadows from lamps", ["Game setting", "Off", "Medium", "High"], "lamps"))
 		a.add_child(check("Soft shading in corners", m.of("ssao"), func(v): m.put("ssao", v), "Ambient occlusion. Only on at the game's highest graphics setting anyway."))
 		a.add_child(check("Glow", m.of("glow"), func(v): m.put("glow", v), "Only looks. Fog and smoke always stay, so nobody can see through them."))
@@ -1988,12 +1966,67 @@ class SpeedPage extends Page:
 		var c := Ui.panel("Frame rate limits", inside)
 		c.add_child(slider("While playing", 0, 240, 10, m.of("fps_cap"), func(v): return "Off" if v < 30 else "%d fps" % int(v), func(v): m.put("fps_cap", 0 if v < 30 else int(v)), "A limit just under what you usually get feels smoother than one that jumps around."))
 		c.add_child(slider("In the background", 0, 60, 5, m.of("idle_fps"), func(v): return "Off" if v < 5 else "%d fps" % int(v), func(v): m.put("idle_fps", int(v)), "When you switch to another window."))
+		var o := Ui.panel("Very old graphics cards", inside)
+		o.add_child(Ui.para("If it's still too slow, the game can start with a simpler renderer. In Steam, right click the game, then Properties, and paste this into Launch options. Bullet holes, blood on walls and soft shading may not show with it. Remove it to go back."))
+		o.add_child(Ui.row([button("Copy the launch option", func():
+			DisplayServer.clipboard_set("--rendering-method gl_compatibility")
+			w.hint("Copied: --rendering-method gl_compatibility")), Ui.text("Using it now" if RenderingServer.get_current_rendering_method() == "gl_compatibility" else "Not in use", 12, "muted")]))
+
+	func _screen(p) -> void:
+		var tall := DisplayServer.screen_get_size(get_window().current_screen).y
+		var full := get_window().mode in [Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN]
+		var heights := HEIGHTS.filter(func(h): return h <= maxi(tall, 720) or h == int(m.of("res")))
+		var names := heights.map(func(h): return "%d x %d%s" % [roundi(h * 16 / 9.0), h, " (game's own)" if h == 720 else ""])
+		var note := Ui.para("")
+		var say := func():
+			var h := int(m.of("res"))
+			var most := int(m.speed.shown_height())
+			note.text = "Blurrier but faster. Text and menus stay the same." if h < 720 else "What the game always uses, stretched to fit your screen." if h == 720 else "Sharper than the game allows, and slower." + (" Your window only shows %d x %d, so that's what is drawn." % [roundi(most * 16 / 9.0), most] if h > most else "")
+		p.add_child(Ui.row([_label("Resolution"), choice(names, heights.find(int(m.of("res"))), func(i):
+			m.put("res", heights[i])
+			say.call(), 190)]))
+		say.call()
+		p.add_child(note)
+		p.add_child(check("Sharpen when it's lower than your screen", int(m.of("upscale")) == 1, func(v): m.put("upscale", 1 if v else 0), "Uses AMD's FSR 1, on any card. Costs a little."))
+		p.add_child(check("Full screen", full, func(v):
+			SaveSystem.settings_fullscreen = v
+			SaveSystem.save_settings()
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if v else DisplayServer.WINDOW_MODE_WINDOWED)
+			await get_tree().create_timer(0.4, true, false, true).timeout
+			w.go("speed"), "The same as the switch in the game's settings."))
+		if not full:
+			var fits := [540, 720, 900, 1080, 1440].filter(func(h): return h < tall)
+			p.add_child(Ui.row([_label("Window size"), choice(["As it is"] + fits.map(func(h): return "%d x %d" % [roundi(h * 16 / 9.0), h]), 0, func(i):
+				if i > 0:
+					var win := get_window()
+					win.mode = Window.MODE_WINDOWED
+					win.size = Vector2i(roundi(fits[i - 1] * 16 / 9.0), fits[i - 1])
+					win.move_to_center()
+					m.speed.soon(), 190)]))
+
+	func _textures(p) -> void:
+		p.add_child(pick("Texture size", ["Game setting", "Medium", "Low", "Very low", "Lowest"], "tex"))
+		p.add_child(Ui.para("Lower ones use less video memory, which stops stutter on cards with 2 GB or less. Medium looks the same in play. Menus and documents keep theirs."))
+		var used := Ui.para("")
+		var tick := Timer.new()
+		tick.wait_time = 1.0
+		tick.autostart = true
+		var show := func(): used.text = "Textures are using %d MB right now." % int(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0)
+		tick.timeout.connect(show)
+		show.call()
+		p.add_child(used)
+		p.add_child(tick)
+		p.add_child(check("Keep floors sharp at an angle", m.of("smooth"), func(v): m.put("smooth", v), "Anisotropic filtering. Off is a little faster on very weak cards."))
+
+	func _label(t: String) -> Control:
+		var l := Ui.text(t)
+		l.custom_minimum_size.x = 150
+		return l
 
 	func pick(label: String, options: Array, key: String) -> Control:
 		var l := Ui.text(label)
 		l.custom_minimum_size.x = 150
 		return Ui.row([l, choice(options, int(m.of(key)), func(i): m.put(key, i), 160)])
-
 
 class Graph extends Control:
 	var past := PackedFloat32Array()
@@ -2026,7 +2059,6 @@ class Graph extends Control:
 		var f := Ui.font(true)
 		draw_string(f, Vector2(10, 20), "%d fps" % roundi(Engine.get_frames_per_second()), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("b8ffc4"))
 		draw_string(f, Vector2(size.x - 260, 20), "Slowest frames: %d fps" % roundi(1000.0 / maxf(sorted[int(sorted.size() * 0.99)], 0.1)), HORIZONTAL_ALIGNMENT_RIGHT, 250, 13, Color("b8ffc4"))
-
 
 class TeamsPage extends Page:
 	func build() -> void:

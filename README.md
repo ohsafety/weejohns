@@ -21,6 +21,7 @@ twice for danger), press **F5** between rounds to start sooner, and see a helmet
 - Kick, kick for a while, ban, warn, and remove people after too many team kills.
 - Move players, mix or swap the teams, bring someone back into the round.
 - Set the lobby's name, size, password and who can join, and give out any item.
+- Let loose a monster, give players bodyguards, or fire rockets.
 - Read back a log of what happened. Kills stay hidden while you're alive in the round.
 
 **F9** closes every menu and hides the cursor, if it ever gets stuck.
@@ -97,8 +98,9 @@ also works: it notices ULM, puts the mod in the `mods` folder and clears out old
 ## Wee Johns Tweaks (test version)
 
 A separate, optional mod that works on any server, with or without the pack above. Press
-**F10** for field of view, crosshair styles and performance settings. It also makes joining a
-team easier in big lobbies: clicking a name joins that team, and right-clicking it opens
+**F10** for field of view, crosshair styles and graphics settings: resolution (lower for speed, or
+higher than the game's own 720p), texture size, shadows, and presets down to **Potato** for really
+weak PCs. It also makes joining a team easier in big lobbies: clicking a name joins that team, and right-clicking it opens
 that player's options.
 
 It needs the ULM mod loader. Download **[`WeeJohnsTweaks.zip`](WeeJohnsTweaks.zip)** and drop

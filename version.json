@@ -1,23 +1,25 @@
 {
   "pack": {
-    "version": "2.6.0",
+    "version": "2.8.2",
     "file": "main.gd",
-    "sha256": "0dd4850befbd3ba92ba929e3ff81800f5105460d6ed15250526b049026c5d469",
+    "sha256": "4dcfd6beaad425cee73d75a07173976e706ccad41f2a8e275ef056b2c031729e",
     "notes": [
-      "F7 has a full set of tools for lobbies you host yourself: rounds, maps, bans, log and more",
-      "Pings for teammates (N), and a ready button between rounds (F5)",
-      "Dropdowns and colour pickers in the menus work again",
-      "The mod tells you about new versions and can update itself"
+      "Monsters, bodyguards and rockets for lobbies you host (F7)",
+      "The join button shows the mode and map by name again",
+      "Clear labels on what needs VIP++, and you can try out your own colour before you have it",
+      "Staff pages on Wee Johns for roles, VIP, titles and colours",
+      "Safer against players faking messages from the server"
     ]
   },
   "tweaks": {
-    "version": "0.4.0",
+    "version": "0.5.0",
     "file": "tweaks/main.gd",
-    "sha256": "4b7f4454571de0259a14ab047611e1a34e3600a272c44a0b0a1ae5b052ee129a",
+    "sha256": "688d0ae37fb4c0891f36062b1873f93b6ad72e17c1e1652e27d28becf7a3f6ad",
     "notes": [
-      "Opens with F10 now, as ULM uses F8",
-      "Blood can be turned off",
-      "The crosshair's dropdown, colours and preview work"
+      "Choose the resolution, from 480 x 270 up to your screen's own",
+      "Smaller textures, for graphics cards with little memory",
+      "A Potato preset for really weak PCs",
+      "Full screen and window size on the same page"
     ]
   }
 }
