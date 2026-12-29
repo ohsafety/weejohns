@@ -1,22 +1,21 @@
 {
   "pack": {
-    "version": "2.14.0",
+    "version": "2.15.0",
     "file": "main.gd",
-    "sha256": "64a119d5e5f754d85aadf4fe9efae1f21ddd0c159cbc312036a9f2c0570bd9ea",
+    "sha256": "f3a1963ce7400e1219c0639508b5bcd0602fc46460c2bc3a427a08188b738783",
     "notes": [
-      "Field of view, crosshair and graphics are built in now (F10). You can delete Wee Johns Tweaks",
-      "Achievements have their own page, with 27 new ones and a title for each",
-      "Bet on your team to win the round",
-      "New look and sounds for the games",
-      "A ? on the main menu that lists every key"
+      "Crosshairs work on both guns when you hold two",
+      "Give each hand, or each gun, its own crosshair (F10)",
+      "Fixed an item's name and \"Pick up\" getting stuck in the top left corner"
     ]
   },
   "tweaks": {
-    "version": "0.6.0",
+    "version": "0.7.0",
     "file": "tweaks/main.gd",
-    "sha256": "fda9bd0c823782a80e01770ffe612984fd772c291fd329e6c5cc51ea48a22543",
+    "sha256": "4c8d784db47aa43a71236390c1a257302938d919af8762e148ed5f3199800df3",
     "notes": [
-      "This is part of the Wee Johns Server Pack now, from version 2.14. If you have that, you can delete this one"
+      "Crosshairs work on both guns, and each hand or gun can have its own",
+      "This is part of the Wee Johns Server Pack now. If you have that, you can delete this one"
     ]
   }
 }

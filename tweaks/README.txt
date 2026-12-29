@@ -1,11 +1,11 @@
-Wee Johns Tweaks 0.6
+Wee Johns Tweaks 0.7
 ====================
 Part of the Wee Johns Server Pack from version 2.14. If you have that, delete this one: your
 settings carry over. On its own it works on any server. F10 opens and closes it. F9 closes every menu and hides the cursor,
 if it ever gets stuck.
 
 View           field of view 85 to 110, and an option to stop it widening when you run
-Crosshair      shape, colour, size, gap, dot, outline, angle, five presets, share codes
+Crosshair      shape, colour, size, gap, dot, outline, angle, five presets, share codes. Each hand and each gun can have its own
 Graphics       resolution (480 x 270 up to your screen's own), full screen and window size,
                texture size, shadows, glow, distant detail, casings, blood, bullet holes,
                fps limits. Five presets, from the game's own settings down to Potato

@@ -3,12 +3,12 @@
 
 extends Node
 
-const VERSION := "0.6.0"
+const VERSION := "0.7.0"
 const PREFS := "user://wj_tweaks.cfg"
 const DEFAULTS := {
 	"fov": 85.0, "steady": false,
 	"cross": 0, "cross_colour": Color("7dff8c"), "cross_size": 8.0, "cross_thick": 2.0, "cross_gap": 4.0, "cross_dot": 2.0, "cross_turn": 0.0,
-	"cross_line": 1.0, "cross_spread": true,
+	"cross_line": 1.0, "cross_spread": true, "cross_own": {},
 	"res": 720, "tex": 0, "sun_cheap": false, "smooth": true, "upscale": 0, "lod": 1.0, "sun": true, "sun_far": 1.0, "sun_atlas": 0, "lamps": 0, "ssao": true, "glow": true,
 	"casings": true, "blood": true, "marks": 128, "fps_cap": 0, "idle_fps": 0,
 	"keep_up": true, "log_slow": true, "seen10": false,
@@ -1114,36 +1114,87 @@ class View extends Node:
 				after = step
 
 	func _process(_d: float) -> void:
-		var gun = weapon()
-		var ours: bool = int(m.of("cross")) != 0 and m.cross_allowed()
+		var held := weapons() if m.cross_allowed() else []
+		var mine: Array = []
+		for h in held:
+			var s := style_for(h[0], h[1])
+			if int(s.cross) != 0:
+				mine.append([h[0], s])
+		var guns := mine.map(func(x): return x[0])
 		for old in _touched.duplicate():
-			if not is_instance_valid(old) or old != gun or not ours:
+			if not is_instance_valid(old) or not guns.has(old):
 				if is_instance_valid(old):
 					for c in old.crosshair.get_children():
 						c.visible = true
 				_touched.erase(old)
-		if gun != null and ours:
+		for gun in guns:
 			if not _touched.has(gun):
 				_touched.append(gun)
 			for c in gun.crosshair.get_children():
 				c.visible = false
-		sheet.gun = gun if ours and gun != null and gun.crosshair.visible and gun.crosshair.is_inside_tree() else null
+		sheet.guns = mine.filter(func(x): return x[0].crosshair.visible and x[0].crosshair.is_inside_tree())
 		sheet.queue_redraw()
 
-	func weapon():
+	func weapons() -> Array:
+		var out: Array = []
 		var p = m.me()
-		if p == null or not (p.avatar is Human) or p.avatar.armR_manager == null:
-			return null
-		var item = p.avatar.armR_manager.attached_item
-		return item if is_instance_valid(item) and "crosshair" in item and item.crosshair != null else null
+		if p == null or not (p.avatar is Human):
+			return out
+		for side in [["right", p.avatar.armR_manager], ["left", p.avatar.armL_manager]]:
+			if side[1] == null:
+				continue
+			var item = side[1].attached_item
+			if is_instance_valid(item) and "crosshair" in item and item.crosshair != null:
+				out.append([item, side[0]])
+		return out
 
-	func draw_cross(on: CanvasItem, at: Vector2, open: float) -> void:
-		var kind := int(m.of("cross"))
-		var colour: Color = m.of("cross_colour")
-		var thick: float = m.of("cross_thick")
-		var long: float = m.of("cross_size")
-		var from: float = m.of("cross_gap") + open
-		var line: float = m.of("cross_line")
+	const LOOK := ["cross", "cross_colour", "cross_size", "cross_thick", "cross_gap", "cross_dot", "cross_turn", "cross_line", "cross_spread"]
+	const HANDS := {"right": "Right hand", "left": "Left hand"}
+	const GUNS := ["9A-91", "AKMS", "AKS-74", "AKS-74U", "AS VAL", "GROZA", "KEDR", "KIPARIS", "M5904", "MP5", "NAILGUN", "OSA", "PB", "PM", "PP-90", "PPS-43", "REVOLVER", "RG-6", "RPD", "RPG-26", "RPK-74", "SA-26", "SAIGA", "SAWED-OFF", "SHOTGUN", "SNUBNOSE", "STECHKIN", "SVD", "TT-33"]
+	var _own = null
+
+	func own() -> Dictionary:
+		if _own == null:
+			var saved = m.prefs.get_value("set", "cross_own", {})
+			_own = saved if saved is Dictionary else {}
+		return _own
+
+	func gun_name(gun) -> String:
+		var point = gun.get("interaction_point")
+		return str(point.title) if point != null and is_instance_valid(point) else ""
+
+	func style_for(gun, hand: String) -> Dictionary:
+		var o := own()
+		var called := gun_name(gun) if not o.is_empty() else ""
+		return style(called if o.has(called) else (hand if o.has(hand) else ""))
+
+	func style(who: String) -> Dictionary:
+		var s := {}
+		var changed: Dictionary = own().get(who, {}) if who != "" else {}
+		for k in LOOK:
+			s[k] = changed.get(k, m.of(k))
+		return s
+
+	func put_style(who: String, what: Dictionary) -> void:
+		if who == "":
+			m.put_all(what)
+			return
+		var s := style(who)
+		s.merge(what, true)
+		own()[who] = s
+		m.put("cross_own", own())
+
+	func drop_style(who: String) -> void:
+		own().erase(who)
+		m.put("cross_own", own())
+
+	func draw_cross(on: CanvasItem, at: Vector2, open: float, s: Dictionary) -> void:
+		var kind := int(s.cross)
+		var colour: Color = s.cross_colour
+		var thick: float = s.cross_thick
+		var long: float = s.cross_size
+		var from: float = s.cross_gap + open
+		var line: float = s.cross_line
 		var arms: Array = []
 		if kind in [2, 3, 5]:
 			arms = [Vector2.LEFT, Vector2.RIGHT, Vector2.DOWN]
@@ -1152,22 +1203,23 @@ class View extends Node:
 		for edge in ([line, 0.0] if line > 0.0 else [0.0]):
 			var c := Color(0, 0, 0, colour.a * 0.8) if edge > 0.0 else colour
 			for a in arms:
-				var dir: Vector2 = a.rotated(deg_to_rad(m.of("cross_turn")))
+				var dir: Vector2 = a.rotated(deg_to_rad(s.cross_turn))
 				on.draw_line(at + dir * (from - edge), at + dir * (from + long + edge), c, thick + edge * 2.0)
 			if kind in [4, 6]:
 				on.draw_arc(at, long + open, 0.0, TAU, 40, c, thick + edge * 2.0, true)
 			if kind in [1, 3, 6]:
-				on.draw_circle(at, float(m.of("cross_dot")) + edge, c)
+				on.draw_circle(at, float(s.cross_dot) + edge, c)
 
 	const SHARED := ["cross", "cross_size", "cross_thick", "cross_gap", "cross_dot", "cross_turn", "cross_line", "cross_spread"]
 
-	func code() -> String:
+	func code(who := "") -> String:
+		var s := style(who)
 		var bits := PackedStringArray()
 		for k in SHARED:
-			bits.append(str(int(m.of(k))))
-		return "WJ-%s-%s" % ["-".join(bits), (m.of("cross_colour") as Color).to_html(true)]
+			bits.append(str(int(s[k])))
+		return "WJ-%s-%s" % ["-".join(bits), (s.cross_colour as Color).to_html(true)]
 
-	func use_code(raw: String) -> bool:
+	func use_code(raw: String, who := "") -> bool:
 		var bits := raw.strip_edges().split("-")
 		if bits.size() != SHARED.size() + 2 or bits[0] != "WJ" or not Color.html_is_valid(bits[-1]):
 			return false
@@ -1178,7 +1230,7 @@ class View extends Node:
 				return false
 			var v := clampi(int(bits[i + 1]), 0, top[i])
 			got[SHARED[i]] = v == 1 if SHARED[i] == "cross_spread" else (v if SHARED[i] == "cross" else float(v))
-		m.put_all(got)
+		put_style(who, got)
 		return true
 
 class FovStep extends Node:
@@ -1206,23 +1258,25 @@ class FovStep extends Node:
 
 class CrossSheet extends Control:
 	var t: View
-	var gun = null
+	var guns: Array = []
 
 	func _ready() -> void:
 		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
-		if not is_instance_valid(gun):
-			return
 		var p = t.m.me()
-		if p == null or p.camera.is_position_behind(gun.crosshair.global_position):
+		if p == null or not is_instance_valid(p.camera):
 			return
-		var at: Vector2 = p.camera.unproject_position(gun.crosshair.global_position)
-		var open := 0.0
-		if t.m.of("cross_spread") and gun.crosshair.get_child_count() > 1:
-			open = maxf(at.distance_to(p.camera.unproject_position(gun.crosshair.get_child(1).global_position)) - 5.0, 0.0)
-		t.draw_cross(self, at, open)
+		for x in guns:
+			var gun = x[0]
+			if not is_instance_valid(gun) or p.camera.is_position_behind(gun.crosshair.global_position):
+				continue
+			var at: Vector2 = p.camera.unproject_position(gun.crosshair.global_position)
+			var open := 0.0
+			if x[1].cross_spread and gun.crosshair.get_child_count() > 1:
+				open = maxf(at.distance_to(p.camera.unproject_position(gun.crosshair.get_child(1).global_position)) - 5.0, 0.0)
+			t.draw_cross(self, at, open, x[1])
 
 class Speed extends Node:
 	var m
@@ -1859,54 +1913,99 @@ class ViewPage extends Page:
 
 class CrossPage extends Page:
 	const PRESETS := {"Green cross": "WJ-3-6-2-4-1-0-1-1-7dff8cff", "White dot": "WJ-1-6-2-4-2-0-1-0-ffffffff", "Cyan T": "WJ-5-8-2-3-2-0-1-1-4fe3ffff", "Red X": "WJ-2-7-2-4-2-45-1-1-ff5050ff", "Ring": "WJ-6-10-2-4-2-0-1-1-ffe14fff"}
+	static var who := ""
 	var shape: Drop
+	var s: Dictionary
+	var follows: Label
+	var reset: Button
 
 	func build() -> void:
 		var c := Ui.panel("Crosshair", self, true)
 		if not m.cross_allowed():
 			c.add_child(Ui.para("This server only allows the game's own crosshair, so yours is off here.", "bad"))
-		c.add_child(Ui.para("Restyles the crosshair you already get while aiming. It shows in the same place and at the same times as the game's own."))
+		var held: Array = m.view.weapons().map(func(x): return m.view.gun_name(x[0])).filter(func(n): return n != "")
+		var ids: Array = ["", "right", "left"]
+		var guns: Array = (View.GUNS + held + m.view.own().keys()).filter(func(n): return not View.HANDS.has(n))
+		guns.sort()
+		for n in guns:
+			if not ids.has(n):
+				ids.append(n)
+		if not ids.has(who):
+			who = ""
+		s = m.view.style(who)
+		var pick := choice(ids.map(func(n): return "Every gun" if n == "" else (View.HANDS.get(n, n) + ("  (its own)" if m.view.own().has(n) else ""))), ids.find(who), func(i):
+			who = ids[i]
+			w.go("cross"), 210)
+		var top := Ui.row([_label("Crosshair for"), pick])
+		for n in held:
+			if n != who and top.get_child_count() < 4:
+				top.add_child(button("Holding: " + n, func():
+					who = n
+					w.go("cross")))
+		c.add_child(top)
+		follows = Ui.text("", 12, "muted")
+		reset = button("Use the shared one", func():
+			m.view.drop_style(who)
+			w.go("cross"))
+		c.add_child(Ui.row([Ui.wide(follows), reset]))
+		show_follows()
 		var two := HBoxContainer.new()
 		two.add_theme_constant_override("separation", 16)
 		c.add_child(Ui.tall(two))
 		var left := Ui.wide(VBoxContainer.new(), 1.7)
 		two.add_child(left)
 		var paint := Swatch.new()
-		paint.color = m.of("cross_colour")
+		paint.color = s.cross_colour
 		paint.custom_minimum_size = Vector2(70, 26)
 		paint.color_changed.connect(func(v): style("cross_colour", v))
-		shape = choice(["Game default", "Dot", "Cross", "Cross with dot", "Circle", "T shape", "Circle with dot", "None"], int(m.of("cross")), func(i): m.put("cross", i), 160)
+		shape = choice(["Game default", "Dot", "Cross", "Cross with dot", "Circle", "T shape", "Circle with dot", "None"], int(s.cross), func(i): save({"cross": i}), 160)
 		left.add_child(Ui.row([_label("Shape"), shape]))
 		left.add_child(Ui.row([_label("Colour and opacity"), paint]))
 		var px := func(v): return "%d px" % int(v)
 		for x in [["Length or radius", 1, 24, "cross_size"], ["Thickness", 1, 6, "cross_thick"], ["Gap", 0, 16, "cross_gap"], ["Dot size", 1, 6, "cross_dot"], ["Outline", 0, 3, "cross_line"]]:
-			left.add_child(slider(x[0], x[1], x[2], 1, m.of(x[3]), px, func(v): style(x[3], float(v))))
-		left.add_child(slider("Turn", 0, 45, 5, m.of("cross_turn"), func(v): return "%d°" % int(v), func(v): style("cross_turn", float(v)), "45° makes the cross an X."))
-		left.add_child(check("Open up with weapon spread", m.of("cross_spread"), func(v): style("cross_spread", v), "The gap grows with your accuracy, as the game's crosshair does."))
+			left.add_child(slider(x[0], x[1], x[2], 1, s[x[3]], px, func(v): style(x[3], float(v))))
+		left.add_child(slider("Turn", 0, 45, 5, s.cross_turn, func(v): return "%d°" % int(v), func(v): style("cross_turn", float(v)), "45° makes the cross an X."))
+		left.add_child(check("Open up with weapon spread", s.cross_spread, func(v): style("cross_spread", v), "The gap grows with your accuracy, as the game's crosshair does."))
 		var shown := Preview.new()
 		shown.t = m.view
+		shown.who = who
 		two.add_child(Ui.wide(shown))
 		var s := Ui.panel("Ready made, or from a friend", self)
 		var strip := HBoxContainer.new()
 		for n in PRESETS:
 			strip.add_child(Ui.wide(button(n, func():
-				m.view.use_code(PRESETS[n])
+				m.view.use_code(PRESETS[n], who)
 				w.go("cross"))))
 		s.add_child(strip)
 		var paste := field("Paste a crosshair code")
 		s.add_child(Ui.row([paste, button("Use it", func():
-			if m.view.use_code(paste.text):
+			if m.view.use_code(paste.text, who):
 				w.go("cross")
 			else:
 				w.hint("That isn't a crosshair code. They start with WJ-.")), button("Copy mine", func():
-			DisplayServer.clipboard_set(m.view.code())
-			w.hint("Copied: " + m.view.code()))]))
+			DisplayServer.clipboard_set(m.view.code(who))
+			w.hint("Copied: " + m.view.code(who)))]))
 
 	func style(key: String, value) -> void:
-		if int(m.of("cross")) in [0, 7]:
-			m.put("cross", 2)
+		if int(s.cross) in [0, 7]:
 			shape.select(2)
-		m.put(key, value)
+			save({"cross": 2})
+		save({key: value})
+
+	func save(what: Dictionary) -> void:
+		m.view.put_style(who, what)
+		s = m.view.style(who)
+		show_follows()
+
+	func show_follows() -> void:
+		var own: bool = m.view.own().has(who)
+		reset.visible = own
+		if who == "":
+			follows.text = "Shows while you aim, where the game's own would. A hand or a gun can have its own: pick it above."
+		elif View.HANDS.has(who):
+			follows.text = "This hand has its own. A gun with its own still wins." if own else "Same as every gun until you change something here."
+		else:
+			follows.text = "This gun has its own, in either hand." if own else "Same as the hand it's in until you change something here."
 
 	func _label(t: String) -> Label:
 		var l := Ui.text(t)
@@ -1915,6 +2014,7 @@ class CrossPage extends Page:
 
 class Preview extends Control:
 	var t: View
+	var who := ""
 
 	func _process(_d: float) -> void:
 		queue_redraw()
@@ -1923,13 +2023,22 @@ class Preview extends Control:
 		draw_texture_rect(Ui.grad(["8fa3b8", 0.0, "5b6470", 0.55, "3c4148", 0.56, "2b2f35", 1.0]), Rect2(Vector2.ZERO, size), false)
 		draw_rect(Rect2(size.x * 0.62, size.y * 0.2, size.x * 0.2, size.y * 0.42), Color("d9d4c4"))
 		draw_rect(Rect2(size.x * 0.1, size.y * 0.3, size.x * 0.3, size.y * 0.27), Color("6d4a35"))
-		if int(t.m.of("cross")) == 0:
-			var mid := size / 2.0
+		if who in ["left", "right"]:
+			one("left", Vector2(size.x * 0.3, size.y * 0.5), "Left")
+			one("right", Vector2(size.x * 0.7, size.y * 0.5), "Right")
+		else:
+			one(who, size / 2.0, "")
+		draw_rect(Rect2(Vector2.ZERO, size), Ui.col("line"), false, 1.0)
+
+	func one(of_who: String, mid: Vector2, label: String) -> void:
+		var s := t.style(of_who)
+		if int(s.cross) == 0:
 			for v in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
 				draw_line(mid + v * 7.0, mid + v * 13.0, Color(1, 1, 1, 0.8), 2.0)
 		else:
-			t.draw_cross(self, size / 2.0, 4.0 + 4.0 * sin(Time.get_ticks_msec() / 500.0) if t.m.of("cross_spread") else 0.0)
-		draw_rect(Rect2(Vector2.ZERO, size), Ui.col("line"), false, 1.0)
+			t.draw_cross(self, mid, 4.0 + 4.0 * sin(Time.get_ticks_msec() / 500.0) if s.cross_spread else 0.0, s)
+		if label != "":
+			draw_string(Ui.font(true), Vector2(mid.x - 60.0, size.y - 12.0), label, HORIZONTAL_ALIGNMENT_CENTER, 120, 12, Color.WHITE if of_who == who else Color(1, 1, 1, 0.55))
 
 class SpeedPage extends Page:
 	const SETS := {

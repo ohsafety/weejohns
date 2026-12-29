@@ -10,11 +10,12 @@ own lobbies, and menus for the Wee Johns 24/7 server. Nobody else in the lobby n
 ## On any server
 
 - Field of view from 85 to 110
-- Crosshair shape, colour and size, with codes to share yours
+- Crosshair shape, colour and size, set for every gun, each hand, or each weapon
 - Resolution, shadows, textures and effects, with presets for slower PCs
 - Steadier frame rate in big fights
 - A list of who's talking near you
 - Click a name on the team screen to join that team
+- Fixes item names getting stuck in the top left corner
 
 ## When you host
 
