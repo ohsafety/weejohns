@@ -8,7 +8,8 @@ played. If the server is full, it waits for a slot and joins for you.
 
 **On Wee Johns:** +25% XP, 800 coins the first time you join with it and a free daily spin.
 Press **F6** for levels and rewards, name colours and titles, nine games to play between
-rounds, challenges against other players, the leaderboard and one-click reports.
+rounds, a stock market, challenges against other players, the leaderboards (gambling and hall of
+shame included) and one-click reports. Open bets keep their countdown on screen with the menu closed.
 
 You can also ping a spot for teammates who have the mod (**N** or the first mouse thumb button,
 twice for danger), press **F5** between rounds to start sooner, and see a helmet on an armoured VIP.

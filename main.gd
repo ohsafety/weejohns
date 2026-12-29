@@ -3,7 +3,7 @@
 
 extends Node
 
-const VERSION := "2.8.2"
+const VERSION := "2.11.3"
 const ACCENT := "ffb347"
 const GOLD := "ffd700"
 const REFRESH := 1.0
@@ -119,6 +119,8 @@ var _players_audio: Array = []
 var _hum: AudioStreamPlayer = null
 var prefs := ConfigFile.new()
 var challenge := {}
+var sent := {}
+var rps := {}
 var history: Array = []
 
 func _init() -> void:
@@ -206,11 +208,16 @@ func _process(delta: float) -> void:
 			data = {}
 			balance = -1
 			challenge = {}
+			sent = {}
+			rps = {}
 			cosmetics = {}
 			if win != null:
 				win.reset()
 		queue_box.visible = false
 		return
+	for k in ["sent", "rps", "challenge"]:
+		if not get(k).is_empty() and secs(get(k)) <= 0.0:
+			set(k, {})
 	_hook_chat()
 	if is_instance_valid(hooked_vbox):
 		_say_hello(delta)
@@ -277,7 +284,76 @@ func reply(line: String) -> void:
 		win.console(line)
 		win.toast(line)
 
+static func secs(x: Dictionary) -> float:
+	return maxf((float(x.get("ends", 0.0)) - Time.get_ticks_msec()) / 1000.0, 0.0)
+
+func stamp(d: Dictionary, was: Dictionary) -> void:
+	var now := float(Time.get_ticks_msec())
+	d["ends"] = now + float(d.get("left", 0.0)) * 1000.0
+	if d.get("s", "") == "running" and d.has("m"):
+		d["from"] = was["from"] if was.get("s", "") == "running" and was.has("from") else now - log(maxf(float(d.m), 1.0)) / log(1.12) * 1000.0
+
+static func climbed(c: Dictionary) -> float:
+	return maxf((Time.get_ticks_msec() - float(c.get("from", Time.get_ticks_msec()))) / 1000.0, 0.0)
+
+func bets() -> Array:
+	var out: Array = []
+	var g: Dictionary = data.get("games", {})
+	var c: Dictionary = g.get("crash", {})
+	var r: Dictionary = g.get("race", {})
+	var see := func(page: String, tab := ""):
+		if win == null or not win.visible:
+			return
+		win.go(page)
+		if tab != "":
+			win.body.open(tab)
+	if c.get("s", "") == "betting" and Time.get_ticks_msec() < float(c.ends) + 4000.0:
+		out.append(["crash", ("Crash: you're in, off in %d" if bool(c.get("in", false)) else "Crash takes off in %d") % ceili(secs(c)), bool(c.get("in", false)), see.bind("games", "crash")])
+	elif c.get("s", "") == "running" and bool(c.get("in", false)) and float(c.get("out", 0.0)) == 0.0:
+		out.append(["cash", "Cash out x%.2f" % pow(1.12, climbed(c)), true, func(): wj("play cashout")])
+	if r.get("s", "") == "betting" and Time.get_ticks_msec() < float(r.ends) + 4000.0:
+		out.append(["race", ("Horse %d is off in %d" % [int(r.mine), ceili(secs(r))]) if int(r.get("mine", 0)) > 0 else "Race is off in %d" % ceili(secs(r)), int(r.get("mine", 0)) > 0, see.bind("games", "race")])
+	elif r.get("s", "") == "running" and int(r.get("mine", 0)) > 0:
+		out.append(["race", "Horse %d is running" % int(r.mine), true, see.bind("games", "race")])
+	if not challenge.is_empty() and not challenge.has("rps"):
+		out.append(["duel", "%s challenges you: %d" % [str(challenge["from"]).left(14), ceili(secs(challenge))], true, func(): win.show_challenge()])
+	if not sent.is_empty():
+		out.append(["duel", "Waiting for %s: %d" % [str(sent.foe).left(14), ceili(secs(sent))], true, see.bind("duel")])
+	if not rps.is_empty():
+		out.append(["duel", ("Rock, paper, scissors: %d" if str(rps.get("chosen", "")) == "" else "Waiting for their throw: %d") % ceili(secs(rps)), true, see.bind("duel")])
+	if int(g.get("mine", 0)) > 0 and secs({"ends": g.get("draws", 0.0)}) > 0.0:
+		var left := int(secs({"ends": g.draws}))
+		out.append(["ticket", "Lottery draw in %d:%02d" % [left / 60, left % 60], false, see.bind("games", "ticket")])
+	return out
+
+func _crash_away(was: Dictionary, d: Dictionary) -> void:
+	if not bool(d.get("in", false)):
+		return
+	var bet := int(d.get("bet", 0))
+	for b in d.get("bets", []):
+		if not d.has("bet") and b[0] == data.get("me", {}).get("name", ""):
+			bet = int(b[1])
+	var out := float(d.get("out", 0.0))
+	if out > 0.0 and float(was.get("out", 0.0)) == 0.0:
+		var net := int(bet * out) - bet
+		sound("win")
+		popup("games", "Cashed out at x%.2f" % out, "You won %s coins!" % Ui.commas(net) if net > 0 else "Bet returned.")
+		history.push_front(["Crash x%.2f" % out, net])
+		wj("me")
+	elif d.s == "bust" and out == 0.0:
+		sound("lose")
+		popup("games", "Crash blew up at x%.2f" % float(d.m), "You lost %s coins." % Ui.commas(bet) if bet > 0 else "Your bet is gone.")
+		history.push_front(["Crash x%.2f" % float(d.m), -bet])
+
 func _on_data(topic: String, d: Dictionary) -> void:
+	if topic == "games":
+		var old: Dictionary = data.get("games", {})
+		for k in ["crash", "race"]:
+			if d.has(k):
+				stamp(d[k], old.get(k, {}))
+		d["draws"] = Time.get_ticks_msec() + float(d.get("draw", 0)) * 1000.0
+	if topic == "shop":
+		d["at"] = Time.get_ticks_msec()
 	match topic:
 		"me":
 			if hello_lobby != Network.lobby_id:
@@ -297,19 +373,26 @@ func _on_data(topic: String, d: Dictionary) -> void:
 			return
 		"crash", "race", "racedone":
 			var g: Dictionary = data.get("games", {})
+			var was: Dictionary = g.get(topic, {})
 			if topic != "racedone":
+				stamp(d, was)
 				g[topic] = d
-				data["games"] = g
+			else:
+				g["race"] = {"s": "idle", "pos": [0, 0, 0, 0, 0], "bets": []}
+			data["games"] = g
 			if win != null and win.game != null and win.game.news(topic, d):
 				return
+			if topic == "crash":
+				_crash_away(was, d)
 			if topic == "racedone" and int(d.get("mine", 0)) > 0:
-				popup("games", "Horse %d won" % int(d.win), ("You won %s coins!" % Ui.commas(int(d.net))) if int(d.net) > 0 else "You had horse %d." % int(d.mine))
+				popup("games", "Horse %d won" % int(d.win), ("You won %s coins!" % Ui.commas(int(d.net))) if int(d.net) > 0 else "You had horse %d and lost %s." % [int(d.mine), Ui.commas(-int(d.net))])
+				history.push_front(["Horse %d won" % int(d.win), int(d.net)])
 			if d.has("bal"):
 				set_balance(int(d.bal))
 			return
 		"duelin":
 			challenge = d
-			challenge["at"] = Time.get_ticks_msec()
+			challenge["ends"] = Time.get_ticks_msec() + float(d.get("left", 60)) * 1000.0 - 1000.0
 			sound("balloon")
 			if win != null and win.visible:
 				win.show_challenge()
@@ -317,6 +400,20 @@ func _on_data(topic: String, d: Dictionary) -> void:
 				popup("duel", "%s challenges you" % d["from"], "%s for %s coins. Press F6 to answer." % [DUELS.get(d.kind, ["A game"])[0], Ui.commas(int(d.bet))], 12.0)
 			return
 		"duel", "rps", "duelmsg":
+			var op := str(d.get("op", ""))
+			if topic == "duel" or op in ["over", "declined", "gone"]:
+				if op != "gone":
+					sent = {}
+					rps = {}
+				if op == "gone":
+					challenge = {}
+					return
+			elif topic == "rps":
+				sent = {}
+				rps = {"opp": d.opp, "bet": d.bet, "ends": Time.get_ticks_msec() + float(d.get("left", 45)) * 1000.0}
+			elif op == "new" and str(d.t).begins_with("Challenge sent") and has_meta("asked"):
+				sent = get_meta("asked")
+				sent["ends"] = Time.get_ticks_msec() + 60000.0
 			if win != null and win.visible and win.duel_news(topic, d):
 				return
 			if topic == "duel":
@@ -324,7 +421,7 @@ func _on_data(topic: String, d: Dictionary) -> void:
 				popup("duel", "You beat %s" % d.opp if int(d.net) > 0 else ("%s beat you" % d.opp if int(d.net) < 0 else "A draw with %s" % d.opp), "%s%s coins" % ["+" if int(d.net) > 0 else "", Ui.commas(int(d.net))])
 			elif topic == "rps":
 				popup("duel", "Rock, paper or scissors?", "Press F6 to choose against %s." % d.opp, 12.0)
-				challenge = {"rps": true, "opp": d.opp, "bet": d.bet, "at": Time.get_ticks_msec()}
+				challenge = {"rps": true, "opp": d.opp, "bet": d.bet, "ends": rps.ends}
 			elif str(d.get("t", "")) != "":
 				popup("duel", "Challenge", str(d.t))
 			return
@@ -352,6 +449,11 @@ func _on_data(topic: String, d: Dictionary) -> void:
 		"loadout":
 			if bool(pref("popups", true)):
 				popup("shield", str(d.n).capitalize(), RARITY[int(d.t)][0], 5.0, Color(RARITY[int(d.t)][1]))
+			return
+		"filled":
+			sound("coin")
+			popup("stocks", "Stocks", "You " + str(d.t), 7.0)
+			set_balance(int(d.bal))
 			return
 		"reward":
 			sound("big")
@@ -1097,6 +1199,7 @@ class Box extends StyleBox:
 const ICONS := {
 	"home": "<path d='M3 11.5 12 4l9 7.5M5.5 10v10h13V10M10 20v-6h4v6'/>",
 	"games": "<rect x='3.5' y='3.5' width='17' height='17' rx='3'/><g fill='C' stroke='none'><circle cx='8.2' cy='8.2' r='1.7'/><circle cx='15.8' cy='15.8' r='1.7'/><circle cx='12' cy='12' r='1.7'/><circle cx='15.8' cy='8.2' r='1.7'/><circle cx='8.2' cy='15.8' r='1.7'/></g>",
+	"stocks": "<path d='M4 4v16h16M7.5 15.5l4-4.5 3 2.500 5-7M15.500 6.500h4v4'/>",
 	"duel": "<path d='M4 4l12 12M20 4 8 16M14 18l4-4M10 18l-4-4M17 17l3 3M7 17l-3 3'/>",
 	"level": "<path d='m12 3.5 2.6 5.5 6 .8-4.4 4.2 1.1 6L12 17.1 6.700 20l1.100-6L3.400 9.800l6-.8z'/>",
 	"colours": "<path d='M12 3.500a8.500 8.500 0 1 0 0 17c1.600 0 2-1 1.600-2.200-.5-1.500.3-2.800 2-2.800h2.200c1.700 0 2.700-1.200 2.700-3.200 0-5-3.800-8.800-8.500-8.800z'/><g fill='C' stroke='none'><circle cx='8' cy='9' r='1.400'/><circle cx='12.500' cy='7.300' r='1.400'/><circle cx='7.300' cy='13.500' r='1.400'/><circle cx='16.500' cy='10' r='1.400'/></g>",
@@ -2302,6 +2405,20 @@ class NavButton extends Button:
 	var m
 	var on := false
 
+	var _tag: Control = null
+
+	func mark(show_it: bool) -> void:
+		if show_it and _tag == null:
+			_tag = Shop.tag("%", 11)
+			_tag.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+			_tag.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+			_tag.grow_vertical = Control.GROW_DIRECTION_BOTH
+			_tag.position.x -= 6
+			add_child(_tag)
+		elif not show_it and _tag != null:
+			_tag.queue_free()
+			_tag = null
+
 	func paint() -> void:
 		var c: Color = Color.WHITE if on else Ui.col("navtxt")
 		for s in ["normal", "hover", "pressed", "hover_pressed"]:
@@ -2332,6 +2449,8 @@ class Win extends Control:
 	var level_label: Label
 	var mute_button: Button
 	var ask_box: Control = null
+	var ask_note: Label = null
+	var open_bets: BetChips
 	var game: Stage = null
 	var lines: Array = []
 	var shown_coins := -1.0
@@ -2342,7 +2461,7 @@ class Win extends Control:
 	var usual := ""
 
 	const PAGES := {
-		"home": ["Home", "home"], "games": ["Games", "games"], "duel": ["Challenge", "duel"], "level": ["Level and rewards", "level"],
+		"home": ["Home", "home"], "games": ["Games", "games"], "stocks": ["Stocks", "stocks"], "duel": ["Challenge", "duel"], "level": ["Level and rewards", "level"],
 		"colours": ["Name colours", "colours"], "titles": ["Titles", "titles"], "top": ["Leaderboard", "top"], "people": ["Players", "people"],
 		"info": ["Rules and info", "info"], "gear": ["Menu settings", "gear"],
 		"dash": ["Overview", "home"], "staff": ["Players", "people"], "match": ["Maps and modes", "map"], "log": ["Game log", "log"],
@@ -2367,7 +2486,7 @@ class Win extends Control:
 			"host":
 				return [["Your lobby", ["lobby", "mine", "rounds", "run"]], ["Records", ["hlog", "bans"]], ["Tools", ["give", "fun", "wild", "mega"]], ["This PC", ["gear"]]]
 		if m.on_wj():
-			return [["Start", ["home"]], ["Play", ["games", "duel"]], ["You", ["level", "colours", "titles"]], ["Server", ["top", "people", "info"]], ["This PC", ["gear"]]]
+			return [["Start", ["home"]], ["Play", ["games", "duel"] + (["stocks"] if m.data.get("me", {}).get("stocks", false) else [])], ["You", ["level", "colours", "titles"]], ["Server", ["top", "people", "info"]], ["This PC", ["gear"]]]
 		return [["Start", ["home"]], ["This PC", ["gear"]]]
 
 	func _ready() -> void:
@@ -2454,7 +2573,10 @@ class Win extends Control:
 			_mute_icon()
 			m.sound("click"))
 		_mute_icon()
-		bar.add_child(Ui.row([Ui.pic("logo", 20), name_text, Ui.gap(), chip, mute_button, _corner("close", "red", m.close_menu)], 7))
+		open_bets = BetChips.new()
+		open_bets.m = m
+		open_bets.w = self
+		bar.add_child(Ui.row([Ui.pic("logo", 20), name_text, Ui.gap(), open_bets, chip, mute_button, _corner("close", "red", m.close_menu)], 7))
 		bar.gui_input.connect(func(e):
 			if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
 				grab = frame.position - get_global_mouse_position() if e.pressed else Vector2.INF
@@ -2506,11 +2628,17 @@ class Win extends Control:
 				nav[id] = b
 				items.add_child(b)
 
+	func sale_marks() -> void:
+		for x in [["colours", "color:"], ["titles", "title:"]]:
+			if nav.has(x[0]):
+				nav[x[0]].mark(Shop.any(m, x[1]))
+
 	func go(id: String) -> void:
 		if not nav.has(id):
 			id = nav.keys()[0]
 		page = id
 		m.set_pref("page_" + mode, id)
+		sale_marks()
 		for k in nav:
 			nav[k].on = k == id
 			nav[k].paint()
@@ -2552,6 +2680,8 @@ class Win extends Control:
 		var tw := create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		tw.tween_property(frame, "scale", Vector2.ONE, 0.16)
 		tw.tween_property(self, "modulate:a", 1.0, 0.12)
+		if mode == "player" and m.on_wj():
+			m.wj("games")
 		if not m.challenge.is_empty():
 			show_challenge()
 
@@ -2589,6 +2719,8 @@ class Win extends Control:
 				build_side()
 				go(page)
 				return
+		if topic == "shop":
+			sale_marks()
 		if body != null:
 			body.refresh(topic)
 
@@ -2601,6 +2733,11 @@ class Win extends Control:
 	func _process(delta: float) -> void:
 		if not visible:
 			return
+		if is_instance_valid(ask_note):
+			if m.challenge.is_empty():
+				end_ask()
+			else:
+				ask_note.text = "%d seconds left to answer" % ceili(m.secs(m.challenge))
 		var goal := float(m.balance)
 		if shown_coins != goal:
 			if shown_coins < 0.0:
@@ -2668,6 +2805,7 @@ class Win extends Control:
 		if ask_box != null:
 			ask_box.queue_free()
 			ask_box = null
+		ask_note = null
 
 	func show_challenge() -> void:
 		var d: Dictionary = m.challenge
@@ -2678,16 +2816,17 @@ class Win extends Control:
 			duel_news("rps", {"opp": d.opp, "bet": d.bet})
 			m.challenge = {}
 			return
-		if Time.get_ticks_msec() - int(d.at) > 55000:
-			m.challenge = {}
-			return
-		ask("%s challenges you" % d["from"], Ui.para("%s for %s coins. %s" % [DUELS.get(d.kind, ["A game", ""])[0], Ui.commas(int(d.bet)), DUELS.get(d.kind, ["", ""])[1]], "text"), "Accept", func():
+		ask_note = null
+		var left := Ui.text("", 13, "muted")
+		var words := Ui.stack([Ui.para("%s for %s coins. %s" % [DUELS.get(d.kind, ["A game", ""])[0], Ui.commas(int(d.bet)), DUELS.get(d.kind, ["", ""])[1]], "text"), left], 6)
+		ask("%s challenges you" % d["from"], words, "Accept", func():
 			m.challenge = {}
 			go("duel")
 			body.waiting(d)
 			m.wj("duel yes"), "go", "Decline", func():
 			m.challenge = {}
 			m.wj("duel no"))
+		ask_note = left
 
 	func duel_news(topic: String, d: Dictionary) -> bool:
 		if not body is DuelPage:
@@ -2698,8 +2837,49 @@ class Win extends Control:
 		body.news(topic, d)
 		return true
 
+class BetChips extends HBoxContainer:
+	var m
+	var w
+	var spots: Array = []
+
+	func _ready() -> void:
+		add_theme_constant_override("separation", 5)
+		size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		for i in 4:
+			var b := Button.new()
+			b.focus_mode = Control.FOCUS_NONE
+			b.visible = false
+			b.add_theme_font_size_override("font_size", 12)
+			b.add_theme_font_override("font", Ui.font(true))
+			b.pressed.connect(func():
+				if b.has_meta("go"):
+					m.sound("nav")
+					b.get_meta("go").call())
+			add_child(b)
+			spots.append(b)
+
+	func _process(_d: float) -> void:
+		var list: Array = m.bets() if w.mode == "player" and m.on_wj() else []
+		list = list.filter(func(x): return not (w.game != null and w.game.id == ("crash" if x[0] == "cash" else x[0])) and not (x[0] == "duel" and (w.page == "duel" or w.ask_note != null)))
+		for i in spots.size():
+			var b: Button = spots[i]
+			b.visible = i < list.size()
+			if not b.visible:
+				continue
+			b.text = list[i][1]
+			b.set_meta("go", list[i][3])
+			var kind := "go" if list[i][0] == "cash" else ("main" if list[i][2] else "")
+			if b.get_meta("kind", "-") != kind:
+				b.set_meta("kind", kind)
+				for s in ["normal", "hover", "pressed", "hover_pressed"]:
+					b.add_theme_stylebox_override(s, Ui.box(Ui.P[kind + ("hov" if s == "hover" else "")] if kind != "" else Color(0, 0, 0, 0.4 if s == "hover" else 0.25), Color(1, 1, 1, 0.6 if kind != "" else 0.25), 10, 10, 2))
+				for c in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
+					b.add_theme_color_override(c, Color.WHITE)
+
 class Popups extends VBoxContainer:
 	var m
+	var bets: PanelContainer
+	var bets_text: Label
 
 	func _ready() -> void:
 		set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
@@ -2709,8 +2889,25 @@ class Popups extends VBoxContainer:
 		offset_top = -400
 		alignment = BoxContainer.ALIGNMENT_END
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bets = PanelContainer.new()
+		bets.theme = Ui.make_theme()
+		bets.add_theme_stylebox_override("panel", Ui.box(Ui.P["title"], Color("0847b5"), 6, 12, 6))
+		bets.size_flags_horizontal = Control.SIZE_SHRINK_END
+		bets.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bets_text = Ui.text("", 13, Color.WHITE, true)
+		bets_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bets.add_child(bets_text)
+		bets.visible = false
+		add_child(bets)
+
+	func show_bets() -> void:
+		var mine: Array = [] if m.win != null and m.win.visible or not m.on_wj() else m.bets().filter(func(x): return x[2])
+		bets.visible = not mine.is_empty()
+		if not mine.is_empty():
+			bets_text.text = "\n".join(mine.map(func(x): return x[1].replace("Cash out", "Crash is at") + ". F6 to cash out" if x[0] == "cash" else x[1]))
 
 	func _process(_d: float) -> void:
+		show_bets()
 		var at := Rect2(-336, -400, 320, 280)
 		var results := on_results()
 		if m.win != null and m.win.visible:
@@ -2739,8 +2936,8 @@ class Popups extends VBoxContainer:
 		return get_viewport_rect().size
 
 	func show_one(pic_id: String, head: String, body: String, stay: float, tint: Color) -> void:
-		while get_child_count() >= 4:
-			get_child(0).free()
+		while get_child_count() >= 5:
+			(get_child(1) if get_child(0) == bets else get_child(0)).free()
 		var p := PanelContainer.new()
 		p.theme = Ui.make_theme()
 		var back := Ui.box(["ffffff", 0.0, "ffffe1", 0.4, "f7f3c8", 1.0], Color("7a7a66"), 7, 12, 9)
@@ -2757,6 +2954,7 @@ class Popups extends VBoxContainer:
 		p.add_child(Ui.row([Ui.pic(pic_id, 26, pic_c), Ui.wide(Ui.stack([title, words], 1))], 10))
 		p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(p)
+		move_child(bets, -1)
 		p.modulate.a = 0.0
 		var tw := p.create_tween()
 		tw.tween_property(p, "modulate:a", 1.0, 0.18)
@@ -3791,8 +3989,9 @@ class CrashStage extends Stage:
 		var now = m.data.get("games", {}).get("crash", {})
 		if now is Dictionary and not now.is_empty():
 			c = now
-			if c.s == "running":
-				since = log(maxf(float(c.m), 1.0)) / log(1.12)
+			if c.s == "bust":
+				c = now.duplicate()
+				c.s = "idle"
 
 	func rules() -> Array:
 		return [["Cash out before it blows", "x what it shows"], ["Growth", "12% a second"], ["Blows up at once", "1 in 25"]]
@@ -3851,8 +4050,9 @@ class CrashStage extends Stage:
 	func step(delta: float) -> void:
 		since += delta
 		if c.s == "betting":
-			c.left = maxf(float(c.get("left", 0.0)) - delta, 0.0)
+			c.left = m.secs(c)
 		if c.s == "running":
+			since = m.climbed(c)
 			m.hum(0.6 + log(mult()) * 0.9)
 			if randf() < delta * 40.0:
 				smoke.append([tip(), t])
@@ -3988,7 +4188,7 @@ class RaceStage extends Stage:
 
 	func step(delta: float) -> void:
 		if r.s == "betting":
-			r.left = maxf(float(r.get("left", 0.0)) - delta, 0.0)
+			r.left = m.secs(r)
 		var moving := false
 		for i in 5:
 			if x[i] < goal[i] - 0.002:
@@ -4072,6 +4272,7 @@ class RaceStage extends Stage:
 
 class LotteryStage extends Stage:
 	var g := {}
+	var again := 2.0
 	var bits: Array = []
 
 	func set_up() -> void:
@@ -4082,7 +4283,7 @@ class LotteryStage extends Stage:
 			bits.append({"p": Vector2.from_angle(randf() * TAU) * randf() * 60.0, "v": Vector2.from_angle(randf() * TAU) * 180.0, "n": randi() % 49 + 1})
 
 	func rules() -> Array:
-		return [["A ticket costs", "%s coins" % Ui.commas(int(g.get("price", 100)))], ["One ticket wins", "the whole pot"]]
+		return [["A ticket costs", "%s coins" % Ui.commas(int(g.get("price", 100)))], ["Winners", ["One takes it all", "Two, 70/30", "Three, 60/25/15"][clampi(int(g.get("winners", 1)), 1, 3) - 1]]] + ([["Most tickets each", Ui.commas(int(g.max))]] if int(g.get("max", 0)) > 0 else [])
 
 	func play_out(d: Dictionary) -> void:
 		m.hold_balance = false
@@ -4097,8 +4298,12 @@ class LotteryStage extends Stage:
 
 	func step(delta: float) -> void:
 		g = m.data.get("games", g)
-		if g.has("draw"):
-			g.draw = maxf(float(g.draw) - delta, 0.0)
+		if g.has("draws"):
+			g.draw = m.secs({"ends": g.draws})
+			again -= delta
+			if g.draw <= 0.0 and int(g.get("pot", 0)) > 0 and again <= 0.0:
+				again = 3.0
+				m.wj("games")
 		for b in bits:
 			b.v.y += 420.0 * delta
 			b.p += b.v * delta
@@ -4125,7 +4330,7 @@ class LotteryStage extends Stage:
 		say(Vector2(x, 54), "IN THE POT", 14, Color("e0c8ff"))
 		say(Vector2(x, 100), Ui.commas(int(g.get("pot", 0))), 50 + int(sin(t * 3.0) * 2.0), Color("ffd447"))
 		var left := int(g.get("draw", 0))
-		say(Vector2(x, 154), "Next draw in %d:%02d" % [left / 60, left % 60], 17)
+		say(Vector2(x, 154), "Next draw in %d:%02d" % [left / 60, left % 60] if left > 0 else "The first ticket starts the clock", 17)
 		var mine := int(g.get("mine", 0))
 		var all := int(g.get("tickets", 0))
 		say(Vector2(x, 192), "You have %d of %d tickets%s" % [mine, all, "  (%d%% chance)" % roundi(100.0 * mine / all) if mine > 0 and all > 0 else ""], 14, Color(1, 1, 1, 0.9), false)
@@ -4134,6 +4339,37 @@ class LotteryStage extends Stage:
 			plate(q, ["fff3c4", 0.0, "f2d06a", 1.0], Color("a86f00"), 3)
 			draw_texture_rect(Ui.glyph("coin", 18), Rect2(q.position + Vector2(8, 16), Vector2(18, 18)), false)
 		draw_set_transform(Vector2.ZERO)
+
+class Spins:
+	static func left(m) -> int:
+		var me: Dictionary = m.data.get("me", {})
+		if me.has("spins"):
+			return int(me.spins)
+		return 1 if bool(m.data.get("games", {}).get("spin", me.get("spin", false))) else 0
+
+	static func each(m, tier: int) -> int:
+		for p in m.data.get("server", {}).get("perks", []):
+			if p[0] == "spins" and tier > 0:
+				return maxi(int(p[1 + tier]), 1)
+		return 1
+
+	static func most(m) -> int:
+		return maxi(each(m, int(m.data.get("me", {}).get("tier", 0))), left(m))
+
+	static func used(m) -> void:
+		var n := maxi(left(m) - 1, 0)
+		m.data.get("me", {})["spins"] = n
+		m.data.get("me", {})["spin"] = n > 0
+		if m.data.has("games"):
+			m.data.games["spin"] = n > 0
+
+	static func more(m) -> String:
+		var bits: PackedStringArray = []
+		var tier := int(m.data.get("me", {}).get("tier", 0))
+		for t in range(tier + 1, 4):
+			if each(m, t) > each(m, tier):
+				bits.append("%s gets %d" % [["", "VIP", "VIP+", "VIP++"][t], each(m, t)])
+		return ", ".join(bits)
 
 class WheelStage extends Stage:
 	var turn := 0.0
@@ -4156,16 +4392,20 @@ class WheelStage extends Stage:
 		return [7, 0, 4, 2, 6, 1, 5, 3]
 
 	func rules() -> Array:
-		return [["Once a day", "free"], ["Biggest prize", "%s" % Ui.commas(int(prizes().max()))]]
+		return [["Smallest prize", Ui.commas(int(prizes().min()))], ["Biggest prize", "%s" % Ui.commas(int(prizes().max()))]]
 
 	func ready_now() -> bool:
-		return bool(m.data.get("games", {}).get("spin", m.data.get("me", {}).get("spin", false)))
+		return Spins.left(m) > 0
 
 	func busy() -> bool:
 		return state != 0 or not ready_now()
 
 	func label() -> String:
-		return word if state != 0 or ready_now() else "COME BACK TOMORROW"
+		if state != 0:
+			return word
+		if not ready_now():
+			return "COME BACK TOMORROW"
+		return word if Spins.left(m) >= Spins.most(m) else "SPIN AGAIN, %d LEFT" % Spins.left(m)
 
 	func start(_bet: int, _pick: String) -> void:
 		state = 1
@@ -4173,6 +4413,7 @@ class WheelStage extends Stage:
 
 	func play_out(r: Dictionary) -> void:
 		d = r
+		Spins.used(m)
 
 	func cancel() -> void:
 		state = 0
@@ -4199,9 +4440,6 @@ class WheelStage extends Stage:
 				state = 0
 				var r := d
 				d = {}
-				m.data.get("me", {})["spin"] = false
-				if m.data.has("games"):
-					m.data.games["spin"] = false
 				home.finished(r)
 		if state != 0 and floori(turn / TAU * 8.0) != before:
 			kick = 1.0
@@ -4249,6 +4487,8 @@ class GamesPage extends Page:
 	var pick_buttons := {}
 	var recent: VBoxContainer
 	var pot_label: Label = null
+	var spin_label: Label = null
+	var spin_more: Label = null
 	var flying := 0
 
 	func build() -> void:
@@ -4353,6 +4593,15 @@ class GamesPage extends Page:
 			pot_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			j.add_child(pot_label)
 			j.add_child(Ui.para("Three sevens with a bet of 25 or more wins all of it."))
+		spin_label = null
+		if id == "spin":
+			m.wj("me")
+			var sp := Ui.panel("Your spins today", aside)
+			spin_label = Ui.text("", 26, "gold", true)
+			spin_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			sp.add_child(spin_label)
+			spin_more = Ui.para("")
+			sp.add_child(spin_more)
 		var pays := Ui.panel("What it pays", aside)
 		for r in stage.rules():
 			pays.add_child(Ui.row([Ui.wide(Ui.para(r[0], "text")), Ui.text(r[1], 13, "good", true)]))
@@ -4491,6 +4740,10 @@ class GamesPage extends Page:
 			recent.add_child(Ui.row([Ui.wide(Ui.text(h[0])), Ui.text(("+" if h[1] > 0 else "") + Ui.commas(h[1]), 13, "good" if h[1] > 0 else ("bad" if h[1] < 0 else "muted"))]))
 
 	func buttons() -> void:
+		if is_instance_valid(spin_label):
+			spin_label.text = "%d of %d left" % [Spins.left(m), Spins.most(m)]
+			var up := Spins.more(m)
+			spin_more.text = "They come back at midnight, server time.%s" % (" " + up + " a day." if up != "" else "")
 		if stage == null or not is_instance_valid(go_button):
 			return
 		go_button.text = stage.label() if stage.has_method("label") else stage.word
@@ -4516,6 +4769,8 @@ class GamesPage extends Page:
 					stage.news(k, m.data.games[k])
 			if is_instance_valid(pot_label):
 				pot_label.text = Ui.commas(int(m.data.games.jackpot))
+			buttons()
+		elif topic == "me" and stage != null and stage.id == "spin":
 			buttons()
 
 class NameLabel extends Label:
@@ -4543,6 +4798,7 @@ class Pages:
 		match id:
 			"games": return GamesPage.new()
 			"duel": return DuelPage.new()
+			"stocks": return StocksPage.new()
 			"level": return LevelPage.new()
 			"colours": return ColoursPage.new()
 			"titles": return TitlesPage.new()
@@ -4595,6 +4851,15 @@ class HomePage extends Page:
 		var top := Ui.row([who, Ui.text("[%s]" % title if title != "" else "", 15, Color(ACCENT)), Ui.gap(), Ui.text("Level %d" % lvl, 20, Color.WHITE, true)])
 		var bonus := roundi(float(m.data.get("server", {}).get("xp_bonus", 0.25)) * 100.0)
 		add_child(Ui.night(Ui.stack([top, bar, Ui.row([Ui.text("%s of %s XP to level %d" % [Ui.commas(int(me.xp) - base), Ui.commas(span_xp), lvl + 1], 12, Color("a3a9b7")), Ui.gap(), Ui.text("+%d%% XP for playing with the mod" % bonus, 12, Color("6fdc8c"))])], 8)))
+		if not Shop.sales(m).is_empty():
+			var bar_ := SaleBar.make(m)
+			bar_.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+			bar_.gui_input.connect(func(e):
+				if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
+					w.go("colours" if not str(Shop.sales(m)[0].w).contains("titles") else "titles"))
+			for c in bar_.find_children("*", "Control", true, false):
+				c.mouse_filter = Control.MOUSE_FILTER_PASS
+			add_child(bar_)
 		var kd := float(me.kills) / maxf(float(me.deaths), 1.0)
 		add_child(Ui.row([Ui.tile("Coins", Ui.commas(int(me.coins)), "coin"), Ui.tile("Rank of %s" % Ui.commas(int(me.of)), "#%s" % Ui.commas(int(me.rank))), Ui.tile("Score", Ui.commas(int(me.score))), Ui.tile("Kills per death", "%.2f" % kd), Ui.tile("Wins", Ui.commas(int(me.wins))), Ui.tile("MVPs", Ui.commas(int(me.mvps))), Ui.tile("Played", Ui.span(int(me.playtime)))]))
 		var two := HBoxContainer.new()
@@ -4617,7 +4882,10 @@ class HomePage extends Page:
 		today.add_child(Ui.row([Ui.wide(goal), Ui.text("Done" if dd.done else "%d of %d" % [int(dd.have), int(dd.need)], 12, "muted")]))
 		today.add_child(HSeparator.new())
 		var free := bool(me.get("spin", false))
-		today.add_child(Ui.row([Ui.wide(Ui.text("Free daily spin", 13, null, true)), button("Spin the wheel" if free else "Used today", func(): play_page("spin"), "go" if free else "")]))
+		var most := Spins.most(m)
+		var spins_left := Spins.left(m)
+		free = spins_left > 0
+		today.add_child(Ui.row([Ui.wide(Ui.text("Free daily spin" if most < 2 else "Free spins: %d of %d left" % [spins_left, most], 13, null, true)), button("Spin the wheel" if free else ("Used today" if most < 2 else "All used today"), func(): play_page("spin"), "go" if free else "")]))
 		var fight := Ui.panel("Rivals", left, true)
 		fight.add_child(Ui.para(str(me.get("rivals", "No rivalries yet.")), "text"))
 		var play := Ui.panel("Play", right)
@@ -4633,6 +4901,26 @@ class HomePage extends Page:
 		act.add_child(Ui.row([Ui.wide(Ui.para("Someone ruining it?", "text")), button("Report a player", func(): w.go("people"))]))
 		if str(m.data.get("server", {}).get("discord", "")).begins_with("https://discord.gg/"):
 			act.add_child(Ui.row([Ui.wide(Ui.para("Events, updates and appeals", "text")), button("Open Discord", func(): m.open_discord(str(m.data.server.discord)), "", "Opens the invite in your browser.")]))
+		if bool(me.get("linking", false)):
+			if str(me.get("discord", "")) != "":
+				act.add_child(Ui.row([Ui.wide(Ui.para("Linked to Discord as %s" % me.discord, "text")), Ui.text("Linked", 13, "good", true)]))
+			else:
+				link_row = VBoxContainer.new()
+				act.add_child(link_row)
+				var pay := int(me.get("link_pay", 0))
+				link_row.add_child(Ui.row([Ui.wide(Ui.para("Link your Discord to get your roles there%s" % (", and %s coins" % Ui.commas(pay) if pay > 0 else ""), "text")), button("Get a code", func(): m.wj("link"), "main")]))
+
+	var link_row: VBoxContainer = null
+
+	func show_code(code: String) -> void:
+		if link_row == null or not is_instance_valid(link_row) or code == "":
+			return
+		clear(link_row)
+		var words := "/link " + code
+		link_row.add_child(Ui.para("In our Discord, type this within 10 minutes. Don't show it to anyone.", "text"))
+		link_row.add_child(Ui.row([Ui.wide(Ui.text(words, 15, "sel", true)), button("Copy", func():
+			DisplayServer.clipboard_set(words)
+			w.hint("Copied. Paste it into any channel in our Discord."), "go")]))
 
 	func play_page(id: String) -> void:
 		if id != "spin":
@@ -4657,8 +4945,10 @@ class HomePage extends Page:
 			t.add_child(Ui.row([Ui.wide(Ui.stack([Ui.text("Lobby tools", 13, null, true), Ui.para("You're hosting. F7 opens tools for your lobby: move, launch or freeze players, slow motion and more.")], 0)), button("Open", func(): m.open_menu("host"))]))
 
 	func refresh(topic: String) -> void:
-		if topic in ["me", "server"]:
+		if topic in ["me", "server", "shop"]:
 			build()
+		elif topic == "link":
+			show_code(str(m.data.get("link", {}).get("code", "")))
 
 class DuelPage extends Page:
 	var kind := "flip"
@@ -4703,6 +4993,8 @@ class DuelPage extends Page:
 			var tb := button(t.capitalize(), func():
 				m.wj("duel throw " + t)
 				ring.chosen = t
+				if not m.rps.is_empty():
+					m.rps["chosen"] = t
 				throws.visible = false, "main", "", "")
 			tb.icon = Ui.glyph(t, 26)
 			tb.custom_minimum_size.y = 40
@@ -4717,7 +5009,20 @@ class DuelPage extends Page:
 		c.add_child(Ui.para("You both put in the same. The winner takes it all, and the server takes nothing. Players without the mod can answer in chat."))
 		paint_kinds()
 		m.wj("players")
+		if not m.rps.is_empty():
+			ring.begin("rps", str(m.rps.opp), int(m.rps.bet))
+			ring.state = "choose"
+			ring.chosen = str(m.rps.get("chosen", ""))
+			throws.visible = ring.chosen == ""
+		elif not m.sent.is_empty():
+			ring.begin(str(m.sent.kind), str(m.sent.foe), int(m.sent.bet))
+			ring.state = "sent"
 		fill()
+
+	func _process(_d: float) -> void:
+		if ring.state == "sent" and m.sent.is_empty() or ring.state == "choose" and m.rps.is_empty():
+			ring.state = "ready"
+			throws.visible = false
 
 	func go_on() -> void:
 		if foe == "":
@@ -4729,6 +5034,7 @@ class DuelPage extends Page:
 			w.toast("Type how many coins.")
 			return
 		m.set_pref("stake", int(stake.text))
+		m.set_meta("asked", {"kind": kind, "foe": ring.foe, "bet": int(stake.text)})
 		m.wj("duel new %s %s %s" % [kind, foe, stake.text])
 
 	func paint_kinds() -> void:
@@ -4896,7 +5202,7 @@ class Ring extends Stage:
 		draw_circle(Vector2(size.x / 2.0, y), 35 + sin(t * 5.0) * 2.0, Color("ffd447"))
 		draw_circle(Vector2(size.x / 2.0, y), 30, Color("0b1f52"))
 		say(Vector2(size.x / 2.0, y), "VS", 24, Color("ffd447"))
-		var cap: String = {"ready": DUELS[kind][0], "sent": "Waiting for an answer...", "wait": "Get ready", "choose": "Choose your throw" if chosen == "" else "Waiting for the other throw...", "roll": "", "done": ""}.get(state, "")
+		var cap: String = {"ready": DUELS[kind][0], "sent": "Waiting for an answer... %d" % ceili(m.secs(m.sent)), "wait": "Get ready", "choose": ("Choose your throw: %d" if chosen == "" else "Waiting for the other throw... %d") % ceili(m.secs(m.rps)), "roll": "", "done": ""}.get(state, "")
 		if state == "done":
 			cap = "Draw. Nobody loses anything." if int(d.net) == 0 else ("You win!" if int(d.net) > 0 else "%s wins" % foe)
 		say(Vector2(size.x / 2.0, size.y - 26), cap, 18, Color("ffe38a"))
@@ -5007,6 +5313,7 @@ class ColoursPage extends Page:
 	var act: Button
 	var cells := {}
 	var price := 0
+	var was := 0
 
 	func build() -> void:
 		big = NameLabel.make(m, Steam.getPersonaName(), m._color_for(Network.steam_id), 32)
@@ -5022,17 +5329,22 @@ class ColoursPage extends Page:
 		add_child(Ui.night(strip, 84))
 		var all := VBoxContainer.new()
 		all.add_theme_constant_override("separation", 10)
-		var prices: Array = m.data.get("server", {}).get("prices", [])
+		if not Shop.sales(m).is_empty():
+			all.add_child(SaleBar.make(m))
 		var i := 0
 		for tier in COLOR_SHOP:
-			var cost := int(prices[i]) if i < prices.size() else 0
-			var p := Ui.panel("%s%s" % [tier[0], "   %s coins each" % Ui.commas(cost) if cost > 0 else ""], all)
+			var usual := Shop.price(m, "", i)
+			var less := Shop.off(usual)
+			var extra_bit: Control = Ui.row([WasPrice.make(usual[1], 13, Color("c9d6ee")), Shop.tag("%d%% off" % less, 12)]) if less > 0 else null
+			var p := Ui.panel("%s%s" % [tier[0], "   %s coins each" % Ui.commas(usual[0]) if usual[0] > 0 else ""], all, false, extra_bit)
 			var grid := GridContainer.new()
 			grid.columns = 7
 			grid.add_theme_constant_override("h_separation", 5)
 			grid.add_theme_constant_override("v_separation", 5)
 			for c in tier[1]:
-				grid.add_child(cell(c, cost))
+				var pay := Shop.price(m, "color:" + str(c[0]), i)
+				if pay[0] > 0 or has_it(c[0]):
+					grid.add_child(cell(c, pay, pay != usual))
 			p.add_child(grid)
 			i += 1
 		var extra: Array = m.data.get("server", {}).get("mycolours", []).filter(func(x): return int(x[2]) > 0 or int(x[3]) > 0 or owned().has(str(x[0])))
@@ -5043,11 +5355,12 @@ class ColoursPage extends Page:
 			grid.add_theme_constant_override("v_separation", 5)
 			var p := Ui.panel("Only on Wee Johns", all)
 			for x in extra:
-				var b := cell([str(x[0]), str(x[1]), str(x[4])], int(x[2]))
+				var pay: Array = Shop.price(m, "color:" + str(x[0]), 0) if not Shop.card(m).is_empty() else [int(x[2]), int(x[2])]
+				var b := cell([str(x[0]), str(x[1]), str(x[4])], pay, true)
 				hinted(b, "%s%s" % [Ui.commas(int(x[2])) + " coins" if int(x[2]) > 0 else "Not for sale", ". Free for %s" % ["", "VIP and up", "VIP+ and up", "VIP++"][int(x[3])] if int(x[3]) > 0 else ""])
 				grid.add_child(b)
 			p.add_child(grid)
-			all.move_child(p.get_parent().get_parent(), 0)
+			all.move_child(p.get_parent().get_parent(), 0 if Shop.sales(m).is_empty() else 1)
 		all.add_child(maker())
 		add_child(Ui.scroll(all))
 		add_child(Ui.row([slider("Animation speed", 0.25, 4.0, 0.05, m.my_color_speed, func(v): return "%.2fx" % v, func(v):
@@ -5062,7 +5375,7 @@ class ColoursPage extends Page:
 	func has_it(id: String) -> bool:
 		return owned().has(id) or int(m.data.get("me", {}).get("tier", 0)) >= 2 and not m.data.get("server", {}).get("mycolours", []).any(func(x): return str(x[0]) == id)
 
-	func cell(c: Array, cost: int) -> Button:
+	func cell(c: Array, pay: Array, odd := false) -> Button:
 		var b := Button.new()
 		b.focus_mode = Control.FOCUS_NONE
 		b.custom_minimum_size = Vector2(0, 40)
@@ -5074,11 +5387,25 @@ class ColoursPage extends Page:
 		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		b.add_child(l)
+		if not owned().has(c[0]) and pay[0] > 0 and odd:
+			l.offset_bottom = -13
+			var cost := Ui.text(Ui.commas(pay[0]), 11, Color("ffd447"), true)
+			var bits := Ui.row([cost], 4)
+			if pay[0] < pay[1]:
+				bits.add_child(WasPrice.make(pay[1], 10, Color("a3a9b7")))
+			bits.alignment = BoxContainer.ALIGNMENT_CENTER
+			bits.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+			bits.offset_top = -17
+			bits.offset_bottom = -2
+			for k in [bits] + bits.get_children():
+				k.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			b.add_child(bits)
 		cells[c[0]] = [b, c[1]]
 		b.pressed.connect(func():
 			m.sound("nav")
 			chosen = c
-			price = cost
+			price = pay[0]
+			was = pay[1]
 			show_pick())
 		return b
 
@@ -5087,16 +5414,16 @@ class ColoursPage extends Page:
 		act.visible = true
 		var mine := has_it(chosen[0])
 		var on: bool = m._base_spec(m._color_for(Network.steam_id)) == m._base_spec(chosen[1])
-		act.text = "Wearing it" if on else ("Wear it" if mine else "Buy for %s" % Ui.commas(price))
+		act.text = "Wearing it" if on else ("Wear it" if mine else ("Buy for %s" % Ui.commas(price) if price > 0 else "Not for sale"))
 		act.disabled = on or not mine and (int(m.data.get("coins", 0)) < price or price <= 0)
-		about.text = "%s. %s" % [str(chosen[0]).capitalize(), "Yours." if mine else ("You need %s more coins." % Ui.commas(price - int(m.data.get("coins", 0))) if int(m.data.get("coins", 0)) < price else "Yours to keep once bought.")]
+		about.text = "%s. %s" % [str(chosen[0]).capitalize(), "Yours." if mine else ("You need %s more coins." % Ui.commas(price - int(m.data.get("coins", 0))) if int(m.data.get("coins", 0)) < price else ("It was %s. Yours to keep once bought." % Ui.commas(was) if price < was else "Yours to keep once bought."))]
 		mark()
 
 	func use() -> void:
 		if has_it(chosen[0]):
 			m.run("!color " + chosen[0])
 		else:
-			m.run("!buy " + chosen[0])
+			m.run("!buy color:%s %d" % [chosen[0], price] if not Shop.card(m).is_empty() else "!buy " + chosen[0])
 			m.sound("coin")
 			var what: String = chosen[0]
 			get_tree().create_timer(1.7).timeout.connect(func(): m.send("!color " + what))
@@ -5113,6 +5440,17 @@ class ColoursPage extends Page:
 			hinted(b, "Wearing" if on else ("Yours" if has_it(id) else ""))
 
 	func refresh(topic: String) -> void:
+		if topic == "shop":
+			var at := 0
+			for sc in find_children("*", "ScrollContainer", true, false):
+				at = sc.scroll_vertical
+			clear(self)
+			cells.clear()
+			chosen = ["", ""]
+			build()
+			(func():
+				for sc in find_children("*", "ScrollContainer", true, false):
+					sc.scroll_vertical = at).call_deferred()
 		if topic == "me":
 			if chosen[0] != "":
 				show_pick()
@@ -5205,17 +5543,25 @@ class TitlesPage extends Page:
 		who.label_settings.font_color = Color.WHITE
 		add_child(Ui.night(Ui.row([Ui.wide(who), button("Remove title", func(): wear("clear"))]), 66))
 		var mine := Array(str(me.get("titles", "")).split(",", false))
-		var cost := int(m.data.get("server", {}).get("title_price", 2000))
+		var usual := Shop.price(m, "", -1)
 		var all := VBoxContainer.new()
 		all.add_theme_constant_override("separation", 10)
-		var shop := group("Shop   %s coins each" % Ui.commas(cost), all)
+		if not Shop.sales(m).is_empty():
+			all.add_child(SaleBar.make(m))
+		var less := Shop.off(usual)
+		var extra_bit: Control = Ui.row([WasPrice.make(usual[1], 13, Color("c9d6ee")), Shop.tag("%d%% off" % less, 12)]) if less > 0 else null
+		var shop := HFlowContainer.new()
+		Ui.panel("Shop%s" % ("   %s coins each" % Ui.commas(usual[0]) if usual[0] > 0 else ""), all, false, extra_bit).add_child(shop)
 		for id in ["rookie", "veteran", "legend", "boss", "clown", "ghost", "king", "sweat", "og", "menace"]:
-			shop.add_child(chip(id, TITLE_DISPLAY[id], mine.has(id), now, cost))
+			var pay := Shop.price(m, "title:" + id, -1)
+			if pay[0] > 0 or mine.has(id):
+				shop.add_child(chip(id, TITLE_DISPLAY[id], mine.has(id), now, pay[0], pay[1], pay != usual))
 		var own: Array = m.data.get("server", {}).get("mytitles", []).filter(func(x): return int(x[2]) > 0 or int(x[3]) > 0 or mine.has(str(x[0])))
 		if not own.is_empty():
 			var g := group("Only on Wee Johns", all)
 			for x in own:
-				var c := chip(str(x[0]), str(x[1]), mine.has(str(x[0])), now, int(x[2]))
+				var pay: Array = Shop.price(m, "title:" + str(x[0]), -1) if not Shop.card(m).is_empty() else [int(x[2]), int(x[2])]
+				var c := chip(str(x[0]), str(x[1]), mine.has(str(x[0])), now, pay[0], pay[1], true)
 				hinted(c, "%s%s" % [Ui.commas(int(x[2])) + " coins" if int(x[2]) > 0 else "Not for sale", ". Free for %s" % ["", "VIP and up", "VIP+ and up", "VIP++"][int(x[3])] if int(x[3]) > 0 else ""])
 				g.add_child(c)
 		var vip := group("VIP members", all)
@@ -5242,13 +5588,13 @@ class TitlesPage extends Page:
 		Ui.panel(title, into).add_child(f)
 		return f
 
-	func chip(id: String, label: String, mine: bool, now: String, cost: int) -> Button:
+	func chip(id: String, label: String, mine: bool, now: String, cost: int, was := 0, odd := false) -> Button:
 		var on := now != "" and (now == label or now == id)
 		var b := button(label, func():
 			if mine:
 				wear(id)
 			elif cost > 0:
-				m.run("!buy " + id)
+				m.run("!buy title:%s %d" % [id, cost] if not Shop.card(m).is_empty() else "!buy " + id)
 				get_tree().create_timer(1.7).timeout.connect(func(): m.send("!title " + id))
 				get_tree().create_timer(2.6).timeout.connect(func(): m.wj("me"))
 			else:
@@ -5256,6 +5602,17 @@ class TitlesPage extends Page:
 		b.custom_minimum_size = Vector2(112, 32)
 		if not mine:
 			b.icon = Ui.glyph("coin" if cost > 0 else "lock", 14, Ui.col("muted"))
+			if cost > 0 and odd:
+				b.text = "%s   %s" % [label, Ui.commas(cost)]
+			if cost > 0 and cost < was:
+				var t := Shop.tag("-%d%%" % Shop.off([cost, was]), 10)
+				b.text += " ".repeat(11)
+				t.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+				t.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+				t.grow_vertical = Control.GROW_DIRECTION_BOTH
+				t.position.x -= 6
+				b.add_child(t)
+				hinted(b, "On sale. It was %s coins." % Ui.commas(was))
 			if cost > 0 and int(m.data.get("coins", 0)) < cost or cost == 0:
 				b.modulate.a = 0.6
 		return b
@@ -5265,19 +5622,23 @@ class TitlesPage extends Page:
 		get_tree().create_timer(1.8).timeout.connect(func(): m.wj("me"))
 
 	func refresh(topic: String) -> void:
-		if topic in ["me", "server"]:
+		if topic in ["me", "server", "shop"]:
 			build()
 
 class TopPage extends Page:
-	const KINDS := [["score", "Score"], ["kills", "Kills"], ["wins", "Wins"], ["mvps", "MVPs"], ["arrests", "Arrests"], ["headshots", "Headshots"], ["coins", "Coins"], ["karma", "Karma"], ["playtime", "Time played"], ["beers", "Beers"]]
+	const KINDS := [["score", "Score"], ["kills", "Kills"], ["wins", "Wins"], ["mvps", "MVPs"], ["arrests", "Arrests"], ["headshots", "Headshots"], ["coins", "Coins"], ["karma", "Karma"], ["playtime", "Time played"]]
+	const FUNNY := [["won", "Won gambling"], ["lost", "Lost gambling"], ["bigwin", "Biggest win"], ["bigloss", "Biggest loss"], ["coldest", "Losing streak"], ["teamkills", "Team kills"], ["suicides", "Suicides"], ["deaths", "Deaths"], ["beers", "Beers"], ["loots", "Looting"], ["chats", "Talking"]]
 	var kind := "score"
 	var list: VBoxContainer
 	var strip: HFlowContainer
+	var fun: HFlowContainer
 	var mine: Label
 
 	func build() -> void:
 		strip = HFlowContainer.new()
 		add_child(strip)
+		fun = HFlowContainer.new()
+		add_child(fun)
 		mine = Ui.text("", 13, Color.WHITE, true)
 		var p := Ui.panel("Top 50", self, true, mine)
 		list = VBoxContainer.new()
@@ -5290,6 +5651,9 @@ class TopPage extends Page:
 		clear(strip)
 		for x in KINDS:
 			strip.add_child(button(x[1], pick.bind(x[0]), "main" if x[0] == k else ""))
+		clear(fun)
+		for x in FUNNY:
+			fun.add_child(button(x[1], pick.bind(x[0]), "main" if x[0] == k else ""))
 		clear(list)
 		list.add_child(Ui.para("Loading..."))
 		m.wj("top " + k)
@@ -5299,7 +5663,9 @@ class TopPage extends Page:
 			return
 		clear(list)
 		var d: Dictionary = m.data.top
-		mine.text = "You: #%d with %s" % [int(d.me), d.mine]
+		mine.text = "You: #%d with %s" % [int(d.me), d.mine] if int(d.me) > 0 else "You're not on this one"
+		if d.rows.is_empty():
+			list.add_child(Ui.para("Nobody yet."))
 		var n := 0
 		for r in d.rows:
 			n += 1
@@ -5308,7 +5674,7 @@ class TopPage extends Page:
 			line.add_theme_stylebox_override("panel", Ui.box(Color(Ui.col("sel"), 0.22) if me else (Ui.col("field") if n % 2 else Ui.col("hover")), Ui.col("sel") if me else Color.TRANSPARENT, 3, 9, 4 if n > 3 else 7))
 			var place := Ui.text(str(n), 13 if n > 3 else 18, null if n > 3 else Color(["d9a400", "8a93a8", "b0703a"][n - 1]), true)
 			place.custom_minimum_size.x = 34
-			line.add_child(Ui.row([place, Ui.wide(Ui.text(str(r[0]), 13 if n > 3 else 16, null, n <= 3 or me)), Ui.text("Level %d" % int(r[3]), 12, "muted"), Ui.text(str(r[1]), 13 if n > 3 else 16, null, true)]))
+			line.add_child(Ui.row([place, Ui.wide(Ui.text(str(r[0]), 13 if n > 3 else 16, null, n <= 3 or me)), Ui.text("Level %d" % int(r[3]), 12, "muted"), Ui.text(Ui.commas(int(r[1])) if str(r[1]).is_valid_int() else str(r[1]), 13 if n > 3 else 16, null, true)]))
 			line.get_child(0).get_child(3).custom_minimum_size.x = 110
 			line.get_child(0).get_child(3).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 			list.add_child(line)
@@ -5482,11 +5848,6 @@ class GearPage extends Page:
 		c.add_child(Ui.row([pk]))
 		c.add_child(check("Kill feed in the top corner", bool(m.pref("killfeed", true)), func(v): m.set_pref("killfeed", v), "Who killed you, and your own kills once you're out or the round is over. Only on Wee Johns."))
 		c.add_child(check("Hide other players' ! commands", bool(m.pref("hide_commands", true)), func(v): m.set_pref("hide_commands", v), "Keeps chat for actual talking."))
-		var tw := Ui.panel("View, crosshair and performance", inside)
-		if Engine.has_meta("wjtweaks_node") and is_instance_valid(Engine.get_meta("wjtweaks_node")):
-			tw.add_child(Ui.row([Ui.para("These are in Wee Johns Tweaks, which has its own window on F10.", "text"), button("Open", func(): Engine.get_meta("wjtweaks_node").toggle.call_deferred())]))
-		else:
-			tw.add_child(Ui.para("These are in a separate mod, Wee Johns Tweaks. You don't have it loaded.", "text"))
 		var u := Ui.panel("Updates", inside)
 		m.updates.rows(self, u)
 		var k := Ui.panel("Keys", inside)
@@ -6539,6 +6900,288 @@ class LooksPage extends FindPage:
 				var again: Array = m.data.looks["colours" if colours else "titles"].filter(func(x): return x.id == open.id)
 				open = again[0] if not again.is_empty() else {}
 			draw_all()
+
+class Prices extends Control:
+	var past: Array = []
+	var full := false
+	var paid := 0.0
+	var at := -1
+
+	func _ready() -> void:
+		if full:
+			mouse_exited.connect(func():
+				at = -1
+				queue_redraw())
+		else:
+			mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _gui_input(e: InputEvent) -> void:
+		if full and e is InputEventMouseMotion and past.size() > 1:
+			at = clampi(roundi((e.position.x - 8.0) / maxf(size.x - 60.0, 1.0) * (past.size() - 1)), 0, past.size() - 1)
+			queue_redraw()
+
+	func _draw() -> void:
+		if past.is_empty():
+			return
+		var area := Rect2(8, 12, size.x - 60, size.y - 24) if full else Rect2(0, 3, size.x, size.y - 6)
+		var low := float(past.min())
+		var high := float(past.max())
+		if full and paid > 0.0:
+			low = minf(low, paid)
+			high = maxf(high, paid)
+		var room := maxf((high - low) * 0.12, 1.0)
+		low -= room
+		high += room
+		var y := func(v: float) -> float: return area.end.y - (v - low) / (high - low) * area.size.y
+		var x := func(i: int) -> float: return area.position.x + area.size.x * (i / maxf(past.size() - 1, 1.0))
+		var c := Color("35b34a") if past[-1] >= past[0] else Color("e0524d")
+		if full:
+			draw_style_box(Ui.box(Ui.col("field"), Ui.col("line"), 3, 0, 0), Rect2(Vector2.ZERO, size))
+			for i in 4:
+				var v := lerpf(low, high, (i + 0.5) / 4.0)
+				draw_line(Vector2(area.position.x, y.call(v)), Vector2(area.end.x, y.call(v)), Color(Ui.col("line"), 0.45), 1.0)
+				draw_string(Ui.font(), Vector2(area.end.x + 6, y.call(v) + 4), Ui.commas(roundi(v)), HORIZONTAL_ALIGNMENT_LEFT, 48, 11, Ui.col("muted"))
+		if past.size() < 2:
+			draw_circle(Vector2(area.end.x, y.call(float(past[0]))), 3.0, c)
+			return
+		var pts := PackedVector2Array()
+		for i in past.size():
+			pts.append(Vector2(x.call(i), y.call(float(past[i]))))
+		if full:
+			for i in range(1, pts.size()):
+				draw_colored_polygon(PackedVector2Array([pts[i - 1], pts[i], Vector2(pts[i].x, area.end.y), Vector2(pts[i - 1].x, area.end.y)]), Color(c, 0.13))
+		draw_polyline(pts, c, 2.0 if full else 1.5, true)
+		if full and paid > 0.0:
+			draw_dashed_line(Vector2(area.position.x, y.call(paid)), Vector2(area.end.x, y.call(paid)), Ui.col("gold"), 1.0, 5.0)
+			draw_string(Ui.font(), Vector2(area.position.x + 4, y.call(paid) - 4), "You paid %s" % Ui.commas(roundi(paid)), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Ui.col("gold"))
+		if full and at >= 0 and at < pts.size():
+			draw_line(Vector2(pts[at].x, area.position.y), Vector2(pts[at].x, area.end.y), Color(Ui.col("text"), 0.35), 1.0)
+			draw_circle(pts[at], 4.0, c)
+			var ago := past.size() - 1 - at
+			var words := "%s now" % Ui.commas(int(past[at])) if ago == 0 else "%s, %d round%s ago" % [Ui.commas(int(past[at])), ago, "" if ago == 1 else "s"]
+			draw_string(Ui.font(true), Vector2(clampf(pts[at].x - 60, area.position.x, area.end.x - 130), area.position.y + 8), words, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Ui.col("text"))
+
+class StocksPage extends Page:
+	var chosen := ""
+	var many := 1
+
+	func build() -> void:
+		m.wj("stocks")
+		draw()
+
+	func refresh(topic: String) -> void:
+		if topic == "stocks":
+			draw()
+
+	func money(n: int) -> String:
+		return ("+" if n > 0 else "") + Ui.commas(n)
+
+	func turn(h: Array, back: int) -> float:
+		var was := float(h[maxi(h.size() - 1 - back, 0)])
+		return (float(h[-1]) / maxf(was, 1.0) - 1.0) * 100.0
+
+	func turned(p: float) -> Label:
+		return Ui.text("%s%.1f%%" % ["+" if p > 0.0 else "", p], 12, "good" if p > 0.0 else ("bad" if p < 0.0 else "muted"), true)
+
+	func draw() -> void:
+		clear(self)
+		var d: Dictionary = m.data.get("stocks", {})
+		if d.is_empty():
+			Ui.panel("Stocks", self).add_child(Ui.para("Asking the server..."))
+			return
+		if not bool(d.get("on", true)):
+			Ui.panel("Stocks", self).add_child(Ui.para("The stock market is closed.", "text"))
+			return
+		var list: Array = d.list
+		if chosen == "":
+			chosen = str(m.pref("stock", list[0].k))
+		var now: Dictionary = list[0]
+		var put_in := 0
+		for x in list:
+			put_in += int(x.paid)
+			if x.k == chosen:
+				now = x
+		var worth := int(d.worth)
+		add_child(Ui.row([Ui.tile("Coins", Ui.commas(int(d.coins)), "coin"), Ui.tile("Your shares are worth", Ui.commas(worth)), Ui.tile("Up or down", money(worth - put_in) if put_in > 0 else "-"), Ui.tile("Paid to you today", "%s of %s" % [Ui.commas(int(d.div)), Ui.commas(int(d.div_cap))])]))
+		if bool(d.paused):
+			add_child(Ui.para("The market is paused. Orders wait until it opens again.", "bad"))
+		var two := HBoxContainer.new()
+		two.add_theme_constant_override("separation", 10)
+		add_child(Ui.tall(two))
+		var left := VBoxContainer.new()
+		left.custom_minimum_size.x = 268
+		left.add_theme_constant_override("separation", 5)
+		two.add_child(left)
+		for x in list:
+			left.add_child(line(x))
+		var right := Ui.wide(VBoxContainer.new())
+		right.add_theme_constant_override("separation", 8)
+		two.add_child(right)
+		detail(right, now, d)
+
+	func line(x: Dictionary) -> Button:
+		var b := Button.new()
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size.y = 46
+		for s in ["normal", "hover", "pressed"]:
+			b.add_theme_stylebox_override(s, Ui.box(Ui.col("field"), Ui.col("sel") if x.k == chosen else (Ui.col("muted") if s == "hover" else Ui.col("line")), 4, 8, 4))
+		var g := Prices.new()
+		g.past = x.h.slice(-25)
+		g.custom_minimum_size = Vector2(62, 30)
+		g.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var price := Ui.text(Ui.commas(int(x.h[-1])), 15, null, true)
+		var nums := Ui.stack([price, turned(turn(x.h, 1))], 0)
+		nums.custom_minimum_size.x = 48
+		var inside := Ui.row([Ui.wide(Ui.stack([Ui.row([Ui.text(x.k, 14, null, true), Ui.text("x%d" % int(x.own) if int(x.own) > 0 else "", 12, "gold", true)], 6), Ui.text(x.n, 11, "muted")], 0)), g, nums], 8)
+		inside.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 8)
+		b.add_child(inside)
+		for c in inside.find_children("*", "Control", true, false):
+			c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		inside.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hinted(b, str(x.w) + ".")
+		b.pressed.connect(func():
+			m.sound("nav")
+			chosen = x.k
+			m.set_pref("stock", chosen)
+			draw())
+		return b
+
+	func detail(into: Control, x: Dictionary, d: Dictionary) -> void:
+		var price := int(x.h[-1])
+		var own := int(x.own)
+		var order: Array = []
+		for o in d.orders:
+			if o[0] == x.k:
+				order = o
+		into.add_child(Ui.row([Ui.text(x.n, 18, null, true), Ui.gap(), Ui.text(Ui.commas(price), 20, null, true), turned(turn(x.h, 1)), Ui.text("in 20 rounds", 12, "muted"), turned(turn(x.h, 20))]))
+		into.add_child(Ui.para(str(x.w) + "."))
+		var g := Prices.new()
+		g.full = true
+		g.past = x.h
+		g.paid = float(x.paid) / own if own > 0 else 0.0
+		g.custom_minimum_size.y = 130
+		into.add_child(Ui.tall(Ui.wide(g)))
+		if own > 0:
+			into.add_child(Ui.row([Ui.text("You own %d, worth %s." % [own, Ui.commas(own * price)], 13, null, true), Ui.text("%s since you bought" % money(own * price - int(x.paid)), 13, "good" if own * price >= int(x.paid) else "bad")]))
+		if not order.is_empty():
+			var n := int(order[1])
+			into.add_child(Ui.row([Ui.wide(Ui.para("Order in: %s %d when this round ends%s." % ["buy" if n > 0 else "sell", absi(n), ", with %s coins set aside" % Ui.commas(int(order[2])) if n > 0 else ""], "text")), button("Cancel it", func(): m.run("!cancelorder " + x.k))]))
+		var f := field("", 56, str(many))
+		f.max_length = 5
+		var cost := Ui.text("", 12, "muted")
+		var most := int(d.max)
+		var say := func():
+			cost.text = "About %s coins" % Ui.commas(many * price)
+		var put := func(n: int):
+			many = clampi(n, 1, most)
+			f.text = str(many)
+			say.call()
+		f.text_changed.connect(func(t):
+			many = clampi(int(t), 1, most)
+			say.call())
+		say.call()
+		var sell := button("Sell", func(): m.run("!sellshares %s %d" % [x.k, many]), "", "Less a %d%% fee. Goes through at the next price." % int(d.fee))
+		sell.disabled = own < 1
+		into.add_child(Ui.row([f, button("+10", func(): put.call(many + (9 if many == 1 else 10))), button("All mine" if own > 0 else "Most", func(): put.call(own if own > 0 else most)), cost, Ui.gap(), sell, button("Buy", func(): m.run("!buyshares %s %d" % [x.k, many]), "go", "Goes through at the next price, when this round ends. You can own %d of each." % most)]))
+		for n in d.news.slice(-2):
+			var full := ""
+			for y in d.list:
+				if y.k == n[1]:
+					full = y.n
+			into.add_child(Ui.row([Ui.text("%+d%%" % int(n[3]), 12, "good" if int(n[3]) > 0 else "bad", true), Ui.para("%s %s" % [full, n[2]], "text")]))
+		into.add_child(Ui.para("Prices move once a round, when it ends with %d or more players. Selling costs %d%%. Holding shares pays you a little each round you play." % [int(d.need), int(d.fee)]))
+
+class Shop:
+	const RED := "d6281f"
+
+	static func card(m) -> Dictionary:
+		return m.data.get("shop", {})
+
+	static func price(m, item: String, tier: int) -> Array:
+		var c := card(m)
+		var s: Dictionary = m.data.get("server", {})
+		if c.is_empty():
+			var old: Array = s.get("prices", [])
+			var p := int(s.get("title_price", 2000)) if tier < 0 else (int(old[tier]) if tier < old.size() else 0)
+			return [p, p]
+		if c.get("hide", []).has(item) or not bool(c.get("on", true)):
+			return [0, 0]
+		var p: Array = c.get("x", {}).get(item, c.title if tier < 0 else c.tiers[tier])
+		return [int(p[0]), int(p[1])]
+
+	static func sales(m) -> Array:
+		return card(m).get("sales", []) if bool(card(m).get("on", true)) else []
+
+	static func any(m, kind: String) -> bool:
+		var c := card(m)
+		if sales(m).is_empty():
+			return false
+		for p in (c.tiers if kind == "color:" else [c.title]):
+			if p[0] < p[1]:
+				return true
+		for k in c.x:
+			if k.begins_with(kind) and c.x[k][0] < c.x[k][1] and not c.hide.has(k):
+				return true
+		return false
+
+	static func left(m, x: Dictionary) -> int:
+		return -1 if int(x.left) < 0 else maxi(int(x.left) - int((Time.get_ticks_msec() - int(card(m).get("at", 0))) / 1000.0), 0)
+
+	static func span(sec: int) -> String:
+		if sec >= 86400:
+			return "%dd %dh" % [int(sec / 86400.0), int(sec % 86400 / 3600.0)]
+		if sec >= 3600:
+			return "%dh %02dm" % [int(sec / 3600.0), int(sec % 3600 / 60.0)]
+		return "%d:%02d" % [int(sec / 60.0), sec % 60]
+
+	static func off(p: Array) -> int:
+		return roundi((1.0 - float(p[0]) / p[1]) * 100.0) if p[0] < p[1] and p[1] > 0 else 0
+
+	static func tag(words: String, px := 11) -> Control:
+		var t := PanelContainer.new()
+		t.add_theme_stylebox_override("panel", Ui.box(["ff5a3c", 0.0, RED, 1.0], Color("7d120c"), 3, 5, 0))
+		t.add_child(Ui.text(words, px, Color.WHITE, true))
+		t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		return t
+
+class WasPrice extends Label:
+	static func make(n: int, px := 13, tint = null) -> WasPrice:
+		var l := WasPrice.new()
+		var s := LabelSettings.new()
+		s.font = Ui.font()
+		s.font_size = px
+		s.font_color = tint if tint != null else Ui.col("muted")
+		l.label_settings = s
+		l.text = Ui.commas(n)
+		return l
+
+	func _draw() -> void:
+		draw_line(Vector2(-1, size.y * 0.56), Vector2(size.x + 1, size.y * 0.5), Color(Shop.RED), 2.0, true)
+
+class SaleBar extends VBoxContainer:
+	var m
+	var _clocks := []
+
+	static func make(mod) -> SaleBar:
+		var b := SaleBar.new()
+		b.m = mod
+		b.add_theme_constant_override("separation", 4)
+		for x in Shop.sales(mod).slice(0, 3):
+			var p := PanelContainer.new()
+			p.add_theme_stylebox_override("panel", Ui.box(["ff6a3d", 0.0, "e2321f", 0.55, "b81a12", 1.0], Color("7d120c"), 5, 12, 5))
+			var clock := Ui.text("", 13, Color("ffe9b0"), true)
+			b._clocks.append([clock, x])
+			var words := Ui.text("%d%% off %s" % [int(x.pct), str(x.w)], 13, Color.WHITE)
+			words.clip_text = true
+			words.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			p.add_child(Ui.row([Ui.text(str(x.n), 15, Color.WHITE, true), Ui.wide(words), clock], 12))
+			b.add_child(p)
+		return b
+
+	func _process(_d: float) -> void:
+		for c in _clocks:
+			var t := Shop.left(m, c[1])
+			c[0].text = "" if t < 0 else ("Ends in " + Shop.span(t) if t > 0 else "Ending now")
 
 class Host extends Node:
 	const ONE_TEAM := ["ARENA", "UNDERCOVER", "FREEPLAY"]
