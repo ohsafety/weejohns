@@ -1,7 +1,7 @@
-Wee Johns Tweaks 0.5 (test version)
-===================================
-A separate client mod for Standard Procedures. Works on any server, with or without the
-Wee Johns Server Pack. F10 opens and closes it. F9 closes every menu and hides the cursor,
+Wee Johns Tweaks 0.6
+====================
+Part of the Wee Johns Server Pack from version 2.14. If you have that, delete this one: your
+settings carry over. On its own it works on any server. F10 opens and closes it. F9 closes every menu and hides the cursor,
 if it ever gets stuck.
 
 View           field of view 85 to 110, and an option to stop it widening when you run

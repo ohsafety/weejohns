@@ -1,25 +1,22 @@
 {
   "pack": {
-    "version": "2.11.3",
+    "version": "2.14.0",
     "file": "main.gd",
-    "sha256": "bd1904f1f46162c6aaec59aad16c7b58e247ad07df614d69ebd4a2d425f9010a",
+    "sha256": "64a119d5e5f754d85aadf4fe9efae1f21ddd0c159cbc312036a9f2c0570bd9ea",
     "notes": [
-      "A stock market: buy shares in the companies in the game (F6, Stocks)",
-      "Gambling and hall of shame leaderboards",
-      "Bet countdowns on every page and on screen, and cash out of crash from anywhere",
-      "VIP ranks can use all their daily wheel spins",
-      "Shop sales, and more control over the lottery"
+      "Field of view, crosshair and graphics are built in now (F10). You can delete Wee Johns Tweaks",
+      "Achievements have their own page, with 27 new ones and a title for each",
+      "Bet on your team to win the round",
+      "New look and sounds for the games",
+      "A ? on the main menu that lists every key"
     ]
   },
   "tweaks": {
-    "version": "0.5.0",
+    "version": "0.6.0",
     "file": "tweaks/main.gd",
-    "sha256": "688d0ae37fb4c0891f36062b1873f93b6ad72e17c1e1652e27d28becf7a3f6ad",
+    "sha256": "fda9bd0c823782a80e01770ffe612984fd772c291fd329e6c5cc51ea48a22543",
     "notes": [
-      "Choose the resolution, from 480 x 270 up to your screen's own",
-      "Smaller textures, for graphics cards with little memory",
-      "A Potato preset for really weak PCs",
-      "Full screen and window size on the same page"
+      "This is part of the Wee Johns Server Pack now, from version 2.14. If you have that, you can delete this one"
     ]
   }
 }

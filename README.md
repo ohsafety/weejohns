@@ -4,17 +4,18 @@ A free client mod for **Standard Procedures**, made for the **[24/7] Wee John's 
 server, with tools for lobbies you host yourself.
 
 **On the main menu:** a **Join Wee Johns** button that shows how many are on and what's being
-played. If the server is full, it waits for a slot and joins for you.
+played. If the server is full, it waits for a slot and joins for you. The **?** in the corner lists every key.
 
 **On Wee Johns:** +25% XP, 800 coins the first time you join with it and a free daily spin.
-Press **F6** for levels and rewards, name colours and titles, nine games to play between
-rounds, a stock market, challenges against other players, the leaderboards (gambling and hall of
+Press **F6** for levels and rewards, 71 achievements with titles to wear, name colours and titles, nine games to play between
+rounds, bets on the round itself, a stock market, challenges against other players, the leaderboards (gambling and hall of
 shame included) and one-click reports. Open bets keep their countdown on screen with the menu closed.
 
 You can also ping a spot for teammates who have the mod (**N** or the first mouse thumb button,
 twice for danger), press **F5** between rounds to start sooner, and see a helmet on an armoured VIP.
 
-**On any server:** a list of who's speaking, for voices you can hear.
+**On any server:** a list of who's speaking, for voices you can hear. Press **F10** for field of view,
+crosshair, resolution and graphics settings, and a steadier frame rate in big fights.
 
 **In lobbies you host:** press **F7**. Nobody else needs the mod.
 
@@ -96,16 +97,19 @@ also works: it notices ULM, puts the mod in the `mods` folder and clears out old
 
 ---
 
-## Wee Johns Tweaks (test version)
+## Wee Johns Tweaks
 
-A separate, optional mod that works on any server, with or without the pack above. Press
-**F10** for field of view, crosshair styles and graphics settings: resolution (lower for speed, or
+This is part of the Server Pack now, from version 2.14: press **F10**. If you have the separate mod
+as well, delete it from your `mods` folder. Your settings carry over.
+
+It gives you field of view, crosshair styles and graphics settings: resolution (lower for speed, or
 higher than the game's own 720p), texture size, shadows, and presets down to **Potato** for really
-weak PCs. It also makes joining a team easier in big lobbies: clicking a name joins that team, and right-clicking it opens
-that player's options.
+weak PCs. It also makes joining a team easier in big lobbies: clicking a name joins that team, and
+right-clicking it opens that player's options. To go without it, turn it off under
+**F6 → Menu settings**.
 
-It needs the ULM mod loader. Download **[`WeeJohnsTweaks.zip`](WeeJohnsTweaks.zip)** and drop
-it into your Standard Procedures **`mods`** folder. The source is in [`tweaks`](tweaks).
+Want only this part? Download **[`WeeJohnsTweaks.zip`](WeeJohnsTweaks.zip)** instead of the pack and
+drop it into your Standard Procedures **`mods`** folder. The source is in [`tweaks`](tweaks).
 
 ---
 

@@ -3,7 +3,7 @@
 
 extends Node
 
-const VERSION := "0.5.0"
+const VERSION := "0.6.0"
 const PREFS := "user://wj_tweaks.cfg"
 const DEFAULTS := {
 	"fov": 85.0, "steady": false,
@@ -62,14 +62,15 @@ func _ready() -> void:
 	for part in [view, speed, textures, teams, watch]:
 		part.m = self
 		add_child(part)
-	updates = Updates.new()
-	updates.key = "tweaks"
-	updates.folder = "WeeJohnsTweaks"
-	updates.title = "Wee Johns Tweaks"
-	updates.version = VERSION
-	updates.get_opt = of
-	updates.set_opt = put
-	add_child(updates)
+	if not get_meta("bundled", false):
+		updates = Updates.new()
+		updates.key = "tweaks"
+		updates.folder = "WeeJohnsTweaks"
+		updates.title = "Wee Johns Tweaks"
+		updates.version = VERSION
+		updates.get_opt = of
+		updates.set_opt = put
+		add_child(updates)
 	print("[WeeJohnsTweaks] v%s Ready" % VERSION)
 
 func of(key: String):
@@ -146,7 +147,7 @@ func _show_tip() -> void:
 	go.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	Ui.dress(go, "main")
 	go.pressed.connect(toggle)
-	tip.add_child(Ui.row([Ui.pic("logo", 26), Ui.stack([Ui.text("Wee Johns Tweaks is on", 13, Color("0a3a96"), true), Ui.text("F10: field of view, crosshair, graphics", 12, Color("1a1a1a"))], 1), go], 10))
+	tip.add_child(Ui.row([Ui.pic("logo", 26), Ui.stack([Ui.text("View, crosshair and graphics", 13, Color("0a3a96"), true), Ui.text("Press F10 to change them", 12, Color("1a1a1a"))], 1), go], 10))
 	tip.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE, 14)
 	layer.add_child(tip)
 
@@ -209,6 +210,7 @@ class Box extends StyleBox:
 const ICONS := {
 	"home": "<path d='M3 11.5 12 4l9 7.5M5.5 10v10h13V10M10 20v-6h4v6'/>",
 	"games": "<rect x='3.5' y='3.5' width='17' height='17' rx='3'/><g fill='C' stroke='none'><circle cx='8.2' cy='8.2' r='1.7'/><circle cx='15.8' cy='15.8' r='1.7'/><circle cx='12' cy='12' r='1.7'/><circle cx='15.8' cy='8.2' r='1.7'/><circle cx='8.2' cy='15.8' r='1.7'/></g>",
+	"stocks": "<path d='M4 4v16h16M7.5 15.5l4-4.5 3 2.500 5-7M15.500 6.500h4v4'/>",
 	"duel": "<path d='M4 4l12 12M20 4 8 16M14 18l4-4M10 18l-4-4M17 17l3 3M7 17l-3 3'/>",
 	"level": "<path d='m12 3.5 2.6 5.5 6 .8-4.4 4.2 1.1 6L12 17.1 6.700 20l1.100-6L3.400 9.800l6-.8z'/>",
 	"colours": "<path d='M12 3.500a8.500 8.500 0 1 0 0 17c1.600 0 2-1 1.600-2.200-.5-1.500.3-2.800 2-2.800h2.200c1.700 0 2.700-1.200 2.700-3.200 0-5-3.800-8.800-8.500-8.800z'/><g fill='C' stroke='none'><circle cx='8' cy='9' r='1.400'/><circle cx='12.500' cy='7.300' r='1.400'/><circle cx='7.300' cy='13.500' r='1.400'/><circle cx='16.500' cy='10' r='1.400'/></g>",
@@ -236,6 +238,9 @@ const ICONS := {
 }
 
 const PICS := {
+	"heads": "<defs><linearGradient id='g' x1='4' y1='2' x2='19' y2='22' gradientUnits='userSpaceOnUse'><stop offset='0' stop-color='#fff3b8'/><stop offset='.35' stop-color='#f7c93c'/><stop offset='.7' stop-color='#dc9a14'/><stop offset='1' stop-color='#f6d060'/></linearGradient><linearGradient id='h' x1='5' y1='3' x2='18' y2='21' gradientUnits='userSpaceOnUse'><stop offset='0' stop-color='#e0a21c'/><stop offset='1' stop-color='#ffdf78'/></linearGradient></defs><circle cx='12' cy='12' r='11.9' fill='#a86c08'/><circle cx='12' cy='12' r='11.5' fill='url(#g)'/><circle cx='12' cy='12' r='9.7' fill='#a86c08' opacity='.55'/><circle cx='12' cy='12' r='9.4' fill='url(#h)'/><circle cx='22.60' cy='12.00' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='22.47' cy='13.66' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='22.08' cy='15.28' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='21.44' cy='16.81' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='20.58' cy='18.23' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='19.50' cy='19.50' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='18.23' cy='20.58' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='16.81' cy='21.44' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='15.28' cy='22.08' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='13.66' cy='22.47' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='12.00' cy='22.60' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='10.34' cy='22.47' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='8.72' cy='22.08' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='7.19' cy='21.44' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='5.77' cy='20.58' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='4.50' cy='19.50' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='3.42' cy='18.23' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='2.56' cy='16.81' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='1.92' cy='15.28' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='1.53' cy='13.66' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='1.40' cy='12.00' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='1.53' cy='10.34' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='1.92' cy='8.72' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='2.56' cy='7.19' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='3.42' cy='5.77' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='4.50' cy='4.50' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='5.77' cy='3.42' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='7.19' cy='2.56' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='8.72' cy='1.92' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='10.34' cy='1.53' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='12.00' cy='1.40' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='13.66' cy='1.53' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='15.28' cy='1.92' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='16.81' cy='2.56' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='18.23' cy='3.42' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='19.50' cy='4.50' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='20.58' cy='5.77' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='21.44' cy='7.19' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='22.08' cy='8.72' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='22.47' cy='10.34' r='.27' fill='#8f5c06' opacity='.75'/><g transform='translate(.35 .45)' opacity='.6'><path d='M6.300 8l2.500 8.200L12 9.800l3.200 6.400L17.700 8' fill='none' stroke='#7a4c04' stroke-width='2.100' stroke-linejoin='round' stroke-linecap='round'/></g><g transform='translate(-.2 -.22)'><path d='M6.300 8l2.500 8.200L12 9.800l3.200 6.400L17.700 8' fill='none' stroke='#fff6cc' stroke-width='2.100' stroke-linejoin='round' stroke-linecap='round'/></g><path d='M6.300 8l2.500 8.200L12 9.800l3.200 6.400L17.700 8' fill='none' stroke='#c07f0c' stroke-width='2.100' stroke-linejoin='round' stroke-linecap='round'/>",
+	"tails": "<defs><linearGradient id='g' x1='4' y1='2' x2='19' y2='22' gradientUnits='userSpaceOnUse'><stop offset='0' stop-color='#fff3b8'/><stop offset='.35' stop-color='#f7c93c'/><stop offset='.7' stop-color='#dc9a14'/><stop offset='1' stop-color='#f6d060'/></linearGradient><linearGradient id='h' x1='5' y1='3' x2='18' y2='21' gradientUnits='userSpaceOnUse'><stop offset='0' stop-color='#e0a21c'/><stop offset='1' stop-color='#ffdf78'/></linearGradient></defs><circle cx='12' cy='12' r='11.9' fill='#a86c08'/><circle cx='12' cy='12' r='11.5' fill='url(#g)'/><circle cx='12' cy='12' r='9.7' fill='#a86c08' opacity='.55'/><circle cx='12' cy='12' r='9.4' fill='url(#h)'/><circle cx='22.60' cy='12.00' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='22.47' cy='13.66' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='22.08' cy='15.28' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='21.44' cy='16.81' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='20.58' cy='18.23' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='19.50' cy='19.50' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='18.23' cy='20.58' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='16.81' cy='21.44' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='15.28' cy='22.08' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='13.66' cy='22.47' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='12.00' cy='22.60' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='10.34' cy='22.47' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='8.72' cy='22.08' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='7.19' cy='21.44' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='5.77' cy='20.58' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='4.50' cy='19.50' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='3.42' cy='18.23' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='2.56' cy='16.81' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='1.92' cy='15.28' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='1.53' cy='13.66' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='1.40' cy='12.00' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='1.53' cy='10.34' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='1.92' cy='8.72' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='2.56' cy='7.19' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='3.42' cy='5.77' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='4.50' cy='4.50' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='5.77' cy='3.42' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='7.19' cy='2.56' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='8.72' cy='1.92' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='10.34' cy='1.53' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='12.00' cy='1.40' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='13.66' cy='1.53' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='15.28' cy='1.92' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='16.81' cy='2.56' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='18.23' cy='3.42' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='19.50' cy='4.50' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='20.58' cy='5.77' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='21.44' cy='7.19' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='22.08' cy='8.72' r='.27' fill='#8f5c06' opacity='.75'/><circle cx='22.47' cy='10.34' r='.27' fill='#8f5c06' opacity='.75'/><g transform='translate(.35 .45)' opacity='.6'><polygon points='12.00,5.90 13.53,10.10 17.99,10.25 14.47,13.00 15.70,17.30 12.00,14.80 8.30,17.30 9.53,13.00 6.01,10.25 10.47,10.10' fill='#7a4c04' stroke='#7a4c04' stroke-width='.6' stroke-linejoin='round'/></g><g transform='translate(-.2 -.22)'><polygon points='12.00,5.90 13.53,10.10 17.99,10.25 14.47,13.00 15.70,17.30 12.00,14.80 8.30,17.30 9.53,13.00 6.01,10.25 10.47,10.10' fill='#fff6cc' stroke='#fff6cc' stroke-width='.6' stroke-linejoin='round'/></g><polygon points='12.00,5.90 13.53,10.10 17.99,10.25 14.47,13.00 15.70,17.30 12.00,14.80 8.30,17.30 9.53,13.00 6.01,10.25 10.47,10.10' fill='#c07f0c' stroke='#c07f0c' stroke-width='.6' stroke-linejoin='round'/>",
+	"rocket": "<defs><linearGradient id='b' x1='8.500' y1='0' x2='15.500' y2='0' gradientUnits='userSpaceOnUse'><stop offset='0' stop-color='#9aa6c2'/><stop offset='.35' stop-color='#ffffff'/><stop offset='1' stop-color='#8a94b2'/></linearGradient><linearGradient id='r' x1='6' y1='0' x2='18' y2='0' gradientUnits='userSpaceOnUse'><stop offset='0' stop-color='#a01c22'/><stop offset='.4' stop-color='#ff6a55'/><stop offset='1' stop-color='#a01c22'/></linearGradient></defs><path d='M8.700 14.500L5.600 19.600c-.3.6.1 1 .7.8l3.200-1.200zM15.300 14.500l3.100 5.100c.3.6-.1 1-.7.8l-3.200-1.200z' fill='url(#r)'/><path d='M10 20h4l.7 1.800H9.300z' fill='#4a5270'/><path d='M12 1.500c2.700 2.300 3.900 5.700 3.900 9.200 0 3.700-.8 7-1.700 9.600H9.800c-.9-2.600-1.700-5.900-1.700-9.600C8.100 7.200 9.300 3.800 12 1.500z' fill='url(#b)'/><path d='M12 1.500c1.700 1.450 2.800 3.300 3.400 5.300H8.600c.6-2 1.700-3.850 3.400-5.300z' fill='url(#r)'/><circle cx='12' cy='10.600' r='2.200' fill='#59627f'/><circle cx='12' cy='10.600' r='1.650' fill='#2b7de0'/><circle cx='11.400' cy='10' r='.6' fill='#d6ecff'/><path d='M11.600 14.500h.8v6h-.8z' fill='#a01c22'/><path d='M8.500 15.600h7' stroke='#c7cee0' stroke-width='.35'/>",
 	"coin": "<circle cx='12' cy='12' r='10.500' fill='#c98a00'/><circle cx='12' cy='11.300' r='10' fill='#ffd447'/><circle cx='12' cy='11.300' r='7.400' fill='#f5b81a'/><path d='M7.300 8.500l1.800 6 2.900-4.600 2.900 4.600 1.800-6' fill='none' stroke='#fff3b0' stroke-width='1.900' stroke-linejoin='round' stroke-linecap='round'/>",
 	"7": "<path d='M4.500 4h15v4.200L13 21H7.600l6-12.500H8.300L7.800 11H4.500z' fill='#e2231a' stroke='#7a0c07' stroke-width='1' stroke-linejoin='round'/><path d='M6 5.500h12' stroke='#ff9a8f' stroke-width='1.200'/>",
 	"BAR": "<rect x='1.500' y='6.500' width='21' height='11' rx='2' fill='#23262e' stroke='#e9b949' stroke-width='1.400'/><path d='M5 14.800V9.200h1.700a1.400 1.400 0 0 1 0 2.800H5h2a1.400 1.400 0 0 1 0 2.800zM10.200 14.800l2-5.600 2 5.600M10.900 13h2.600M16.400 14.800V9.200h1.800a1.600 1.600 0 0 1 0 3.200h-1.800l2.700 2.400' fill='none' stroke='#ffe08a' stroke-width='1.300'/>",
@@ -329,11 +334,20 @@ class Ui:
 		var key := "i%s%d%s" % [id, size, c.to_html()]
 		if not _tex.has(key):
 			var hex := "#" + c.to_html(false)
-			var body: String = PICS[id] if PICS.has(id) and not ICONS.has(id) else ICONS.get(id, "").replace("'C'", "'%s'" % hex)
+			var body: String = fan(id) if id.begins_with("fan") else PICS[id] if PICS.has(id) and not ICONS.has(id) else ICONS.get(id, "").replace("'C'", "'%s'" % hex)
 			var img := Image.new()
-			img.load_svg_from_string("<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%s' stroke-width='%s' stroke-linecap='round' stroke-linejoin='round'>%s</svg>" % ["none" if PICS.has(id) and not ICONS.has(id) else hex, "2", body], size / 24.0)
+			img.load_svg_from_string("<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%s' stroke-width='%s' stroke-linecap='round' stroke-linejoin='round'>%s</svg>" % ["none" if id.begins_with("fan") or PICS.has(id) and not ICONS.has(id) else hex, "2", body], size / 24.0)
 			_tex[key] = ImageTexture.create_from_image(img)
 		return _tex[key]
+
+	static func fan(id: String) -> String:
+		var n := int(id.trim_prefix("fan").trim_suffix("u"))
+		var top: String = ["#d8444f", "#3f78d8", "#e8b33a", "#f0efe8", "#7b52c4", "#35a07a", "#d8703a", "#5b6b86", "#c94f8e", "#2f9fc0", "#8a9a3c", "#b8303f"][n]
+		var skin: String = ["#f3cfa8", "#e0ac7e", "#8d5a3a", "#f0c49a", "#c68a5e"][n % 5]
+		var hair: String = ["#3a2a1e", "#1c1a1c", "#8a5a2a", "#d8b46a", "#5a5a60", "#a8442a", "#2a2230"][n % 7]
+		var arms := "<path d='M6.5 15.5L3.600 7.500M17.500 15.500L20.400 7.500' stroke='%s' stroke-width='2.800' stroke-linecap='round'/><circle cx='3.400' cy='6.400' r='1.500' fill='%s'/><circle cx='20.600' cy='6.400' r='1.500' fill='%s'/>" % [top, skin, skin] if id.ends_with("u") else ""
+		var hat := "<path d='M7.700 6.800c0-3 1.800-4.600 4.300-4.600s4.300 1.600 4.300 4.600z' fill='%s'/><path d='M6.800 6.800h10.400' stroke='%s' stroke-width='1.200' stroke-linecap='round'/>" % [top, top] if n % 4 == 1 else "<path d='M7.700 7.800C7.200 3.600 9.400 2.200 12 2.200s4.800 1.400 4.300 5.600C15.600 5.800 14.300 5.200 12 5.200s-3.600.6-4.300 2.600z' fill='%s'/>" % hair
+		return arms + "<path d='M4.500 24v-5.200c0-3.600 2.800-5.600 7.500-5.600s7.500 2 7.500 5.600V24z' fill='%s'/><path d='M9.700 13.300l2.300 2.900 2.300-2.900z' fill='%s'/><circle cx='12' cy='7.800' r='4.300' fill='%s'/>%s<circle cx='10.400' cy='8.200' r='.6' fill='#2a2220'/><circle cx='13.600' cy='8.200' r='.6' fill='#2a2220'/><path d='M10.400 10.100c1 .8 2.200.8 3.200 0' stroke='#8a4a3a' stroke-width='.6' fill='none'/>" % [top, skin, skin, hat]
 
 	static func font(bold := false) -> Font:
 		if _font == null:
@@ -1765,7 +1779,7 @@ class Win extends Control:
 		for s in [["normal", "red"], ["hover", "redhov"], ["pressed", "red"]]:
 			shut.add_theme_stylebox_override(s[0], Ui.box(Ui.P[s[1]], Color(1, 1, 1, 0.75), 4, 4, 2))
 		shut.pressed.connect(m.toggle)
-		bar.add_child(Ui.row([Ui.pic("logo", 20), Ui.text("Wee Johns Tweaks (test)", 15, Color.WHITE, true), Ui.gap(), shut], 7))
+		bar.add_child(Ui.row([Ui.pic("logo", 20), Ui.text("View, crosshair and graphics", 15, Color.WHITE, true), Ui.gap(), shut], 7))
 		bar.gui_input.connect(func(e):
 			if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
 				grab = frame.position - get_global_mouse_position() if e.pressed else Vector2.INF
@@ -1839,8 +1853,9 @@ class ViewPage extends Page:
 		l.add_child(check("Dark theme", m.of("dark"), func(v):
 			m.put("dark", v)
 			m.restyle.call_deferred()))
-		var u := Ui.panel("Updates", self)
-		m.updates.rows(self, u)
+		if m.updates != null:
+			var u := Ui.panel("Updates", self)
+			m.updates.rows(self, u)
 
 class CrossPage extends Page:
 	const PRESETS := {"Green cross": "WJ-3-6-2-4-1-0-1-1-7dff8cff", "White dot": "WJ-1-6-2-4-2-0-1-0-ffffffff", "Cyan T": "WJ-5-8-2-3-2-0-1-1-4fe3ffff", "Red X": "WJ-2-7-2-4-2-45-1-1-ff5050ff", "Ring": "WJ-6-10-2-4-2-0-1-1-ffe14fff"}
