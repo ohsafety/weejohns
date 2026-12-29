@@ -1,9 +1,10 @@
 {
   "pack": {
-    "version": "2.15.0",
+    "version": "2.16.0",
     "file": "main.gd",
-    "sha256": "f3a1963ce7400e1219c0639508b5bcd0602fc46460c2bc3a427a08188b738783",
+    "sha256": "6a8591abec43b0b89995244b84dd6e4021507cb0ab6fc0ebc130f46c6ceaaa46",
     "notes": [
+      "Hosts can pop a player (F7)",
       "Crosshairs work on both guns when you hold two",
       "Give each hand, or each gun, its own crosshair (F10)",
       "Fixed an item's name and \"Pick up\" getting stuck in the top left corner"

@@ -24,7 +24,7 @@ own lobbies, and menus for the Wee Johns 24/7 server. Nobody else in the lobby n
 - Kick, ban, or automatically remove team killers
 - Move players, shuffle teams, or bring someone back into the round
 - Change the lobby's name, size and password
-- Spawn items, bodyguards, or turn a player into a monster
+- Spawn items, bodyguards, turn a player into a monster, or make them explode
 
 ## On Wee Johns
 

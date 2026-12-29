@@ -3,7 +3,7 @@
 
 extends Node
 
-const VERSION := "2.15.0"
+const VERSION := "2.16.0"
 const ACCENT := "ffb347"
 const GOLD := "ffd700"
 const REFRESH := 1.0
@@ -6968,6 +6968,14 @@ class Tools extends Node:
 		match kind:
 			"slay":
 				Network.send(0, h, "RPC_kill")
+			"pop":
+				Network.send(0, h, "RPC_kill")
+				for part in ["head", "armL", "armR", "legL", "legR"]:
+					Network.send(0, h, "RPC_sever_limb", [part, 0])
+				Globals.spawn_effect("explosion", at)
+				for bone in h.bones.get_children():
+					if bone is HumanBone:
+						Network.send(id, bone, "RPC_remote_apply_impulse", [Vector3(randf_range(-1.0, 1.0), randf_range(0.7, 1.6), randf_range(-1.0, 1.0)) * bone.mass * 7.0])
 			"fling":
 				Network.send(0, h, "RPC_toggle_ragdoll", [true])
 				Network.send(id, h, "RPC_apply_velocity", [Vector3(randf_range(-6.0, 6.0), 14.0, randf_range(-6.0, 6.0))])
@@ -7016,7 +7024,7 @@ class Tools extends Node:
 const TRICKS := [
 	["fling", "Fling", "Throws them into the air."], ["ragdoll", "Knock over", "They fall down for 5 seconds."], ["freeze", "Freeze", "Stops them on the spot until you unfreeze them."], ["unfreeze", "Unfreeze", ""],
 	["drunk", "Make drunk", "Wobbly screen and a stun."], ["disarm", "Disarm", "Drops what they're holding."], ["suit", "VIP suit", "Dresses them as the VIP."], ["beer", "Rain beer", "Six beers from above."],
-	["ball", "Drop a ball", "A basketball to the head."], ["party", "Confetti", ""], ["scare", "Jumpscare", "A face and a scream with the mod, a bang in the face without it. Only they see it."], ["bring", "Bring to me", "You need to be alive."], ["goto", "Go to them", "You need to be alive."]]
+	["ball", "Drop a ball", "A basketball to the head."], ["party", "Confetti", ""], ["scare", "Jumpscare", "A face and a scream with the mod, a bang in the face without it. Only they see it."], ["pop", "Pop", "They explode and die. Nobody near them is hurt."], ["bring", "Bring to me", "You need to be alive."], ["goto", "Go to them", "You need to be alive."]]
 
 class AdminPage extends Page:
 	var who := ""
@@ -7191,7 +7199,7 @@ class StaffPage extends AdminPage:
 		var mins := field("", 60, "10")
 		var days := field("", 60, "7")
 		a.add_child(Ui.row([Ui.text("Reason"), why]))
-		a.add_child(Ui.row([button("Warn", func(): cmd("!warn % " + why.text)), button("Slay", func(): cmd("!slay %")), button("Time out for", func(): cmd("!timeout % " + mins.text + " " + why.text)), mins, Ui.text("min"), button("Undo", func(): cmd("!untimeout %")), Ui.gap()]))
+		a.add_child(Ui.row([button("Warn", func(): cmd("!warn % " + why.text)), button("Slay", func(): cmd("!slay %")), button("Pop", func(): cmd("!pop %"), "", "They explode and die. Nobody near them is hurt."), button("Time out for", func(): cmd("!timeout % " + mins.text + " " + why.text)), mins, Ui.text("min"), button("Undo", func(): cmd("!untimeout %")), Ui.gap()]))
 		a.add_child(Ui.row([button("Kick", func():
 			if need():
 				w.ask("Kick %s?" % who_name, Ui.para("They can rejoin.", "text"), "Kick", func(): cmd("!kick %"), "red"), "red"), button("Ban for", func():
@@ -7205,7 +7213,8 @@ class StaffPage extends AdminPage:
 		var vip := field("", 60, "30")
 		var gift := choice(["Beer case", "Megaphone", "Medkit", "Stimulants", "Smoke grenade", "Frag grenade", "Molotov", "Shield bzt", "Rpg", "Kuvalda"], 0, func(_i): pass, 118)
 		g.add_child(Ui.row([coins, button("Add coins", func(): cmd("!addcoins % " + coins.text)), button("Set coins", func(): cmd("!setcoins % " + coins.text)), Ui.gap(), gift, button("Hand it over", func(): cmd("!gift % " + gift.get_item_text(gift.selected)))]))
-		g.add_child(Ui.row([look, button("Give title", func(): cmd("!givetitle % " + look.text)), button("Give colour", func(): cmd("!givecolor % " + look.text)), Ui.gap(), Ui.text("VIP for"), vip, Ui.text("days"), button("VIP", func(): cmd("!vipgrant % VIP " + vip.text)), button("VIP+", func(): cmd("!vipgrant % VIP+ " + vip.text)), button("VIP++", func(): cmd("!vipgrant % VIP++ " + vip.text))]))
+		g.add_child(Ui.row([look, button("Give title", func(): cmd("!givetitle % " + look.text)), button("Give colour", func(): cmd("!givecolor % " + look.text))]))
+		g.add_child(Ui.row([Ui.text("VIP for"), vip, Ui.text("days"), button("VIP", func(): cmd("!vipgrant % VIP " + vip.text)), button("VIP+", func(): cmd("!vipgrant % VIP+ " + vip.text)), button("VIP++", func(): cmd("!vipgrant % VIP++ " + vip.text))]))
 
 	func picked() -> void:
 		head.text = who_name
@@ -8856,7 +8865,7 @@ class MinePage extends AdminPage:
 		var g := GridContainer.new()
 		g.columns = 4
 		for x in [["To Zelenomash", func(id): return m.host.move(id, 1), "During a round it takes effect the next time they spawn."], ["To SMOG", func(id): return m.host.move(id, 2), "During a round it takes effect the next time they spawn."], ["To watching", func(id): return m.host.move(id, 0), ""], ["Bring back", func(id): return m.host.respawn(id), "Puts them in the round again with full health and a kit, even if they're alive."],
-			["Slay", func(id): return m.tools.act("slay", id), "They die on the spot."], ["Disarm", func(id): return m.tools.act("disarm", id), "Drops what they're holding."], ["Freeze", func(id): return m.tools.act("freeze", id), "Stops them on the spot until you unfreeze them."], ["Unfreeze", func(id): return m.tools.act("unfreeze", id), ""],
+			["Slay", func(id): return m.tools.act("slay", id), "They die on the spot."], ["Pop", func(id): return m.tools.act("pop", id), "They explode and die. Nobody near them is hurt."], ["Disarm", func(id): return m.tools.act("disarm", id), "Drops what they're holding."], ["Freeze", func(id): return m.tools.act("freeze", id), "Stops them on the spot until you unfreeze them."], ["Unfreeze", func(id): return m.tools.act("unfreeze", id), ""],
 			["Bring to me", func(id): return m.tools.act("bring", id), "You need to be alive."], ["Go to them", func(id): return m.tools.act("goto", id), "You need to be alive."], ["Steam profile", func(id):
 				Steam.activateGameOverlayToUser("steamid", id)
 				return "Opening it in the Steam overlay.", ""], ["Mute for me", func(id):
