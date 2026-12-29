@@ -46,12 +46,13 @@ The ? on the main menu shows these in game.
 
 ## Install
 
-**Installer.** Unzip `WeeJohns_EasyInstaller.zip` and run `install.bat`. Windows may warn you that
-the script is unsigned. Click More info, then Run anyway. `uninstall.bat` removes it.
+**Installer.** Unzip `WeeJohns_EasyInstaller.zip` and run `install.bat`. It finds the game, asks
+whether you use ULM, and does the rest. It also updates or removes a copy you already have. Windows may
+warn you that the script is unsigned. Click More info, then Run anyway.
 
-**ULM.** Put `WeeJohnsServerPack.zip` in your `mods` folder.
+**ULM, by hand.** Put `WeeJohnsServerPack.zip` in your `mods` folder.
 
-**By hand.** Unzip the installer and open `Manual install (no scripts)`. Copy `wjloader.gd`,
+**No ULM, by hand.** Unzip the installer and open `Manual install (no scripts)`. Copy `wjloader.gd`,
 `override.cfg` and the `WeeJohnsServerPack` folder next to `Standard_Procedures.exe`. If you already
 have an `override.cfg`, keep yours and add this line under `[autoload]`:
 
@@ -62,7 +63,8 @@ WJLoader="*res://wjloader.gd"
 Only use one of these. To find the game folder in Steam, right-click the game, then Manage, then
 Browse local files.
 
-If you had Wee Johns Tweaks, it's included now. Delete the old one and your settings carry over.
+If you had Wee Johns Tweaks, it's included now. The installer removes the old one. By hand, delete
+it yourself. Your settings carry over.
 
 ## Updates
 
